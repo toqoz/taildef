@@ -305,9 +305,11 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		cfg.Settings = &v
 	}
 	if want("dns") {
-		v, err := api.DNS(ctx)
+		// Asking for every key reads every DNS setting.
+		all := tailnet.DNS{MagicDNS: new(bool), Nameservers: &[]string{}, SearchPaths: &[]string{}, SplitDNS: &map[string][]string{}}
+		v, err := plan.ReadDNS(ctx, api, all)
 		if err != nil {
-			return ExitError, fmt.Errorf("read dns: %w", err)
+			return ExitError, err
 		}
 		cfg.DNS = &v
 	}

@@ -19,8 +19,8 @@ const (
 var ErrPolicyConflict = errors.New("policy file was modified concurrently")
 
 // Settings holds tailnet settings. A nil field is unmanaged in a
-// configuration, and unchanged in an update request. Values read from the
-// API have every field set.
+// configuration, unchanged in an update request, and absent from the
+// response when read from the API.
 type Settings struct {
 	ACLsExternallyManagedOn                *bool   `yaml:"aclsExternallyManagedOn,omitempty"`
 	ACLsExternalLink                       *string `yaml:"aclsExternalLink,omitempty"`
@@ -45,7 +45,7 @@ type DNS struct {
 }
 
 // Contacts holds the tailnet contact email addresses. A nil field is
-// unmanaged.
+// unmanaged in a configuration, and not set when read from the API.
 type Contacts struct {
 	Account  *string `yaml:"account,omitempty"`
 	Support  *string `yaml:"support,omitempty"`
@@ -98,7 +98,12 @@ type API interface {
 	Settings(ctx context.Context) (Settings, error)
 	UpdateSettings(ctx context.Context, patch Settings) error
 
-	DNS(ctx context.Context) (DNS, error)
+	// The DNS settings are read one by one, so that a configuration that
+	// manages some of them needs no access to the others.
+	MagicDNS(ctx context.Context) (bool, error)
+	Nameservers(ctx context.Context) ([]string, error)
+	SearchPaths(ctx context.Context) ([]string, error)
+	SplitDNS(ctx context.Context) (map[string][]string, error)
 	SetMagicDNS(ctx context.Context, on bool) error
 	SetNameservers(ctx context.Context, nameservers []string) error
 	SetSearchPaths(ctx context.Context, searchPaths []string) error

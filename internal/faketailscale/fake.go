@@ -50,6 +50,8 @@ type Server struct {
 
 	// Writes lists the handled write requests as "METHOD /path body".
 	Writes []string
+	// Reads lists the paths of the handled read requests.
+	Reads []string
 
 	mu         sync.Mutex
 	policyRev  int
@@ -136,6 +138,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status, ok := s.Fail[r.Method+" "+path]; ok {
 		fail(w, status, "injected failure")
 		return
+	}
+	if r.Method == http.MethodGet {
+		s.Reads = append(s.Reads, path)
 	}
 	if isWrite {
 		s.Writes = append(s.Writes, strings.TrimSpace(r.Method+" "+path+" "+string(body)))
@@ -234,7 +239,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case route == "GET /contacts":
 		out := map[string]any{}
 		for kind, email := range s.Contacts {
-			out[kind] = map[string]any{"email": email, "needsVerification": false}
+			if email != "" {
+				out[kind] = map[string]any{"email": email, "needsVerification": false}
+			}
 		}
 		reply(w, out)
 	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/contacts/"):

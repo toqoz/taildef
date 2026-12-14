@@ -155,7 +155,9 @@ func TestApplySendsOnlyTheChangeAndIsIdempotent(t *testing.T) {
 	e.wantWrites()
 
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
-	e.wantWrites(`PATCH /settings {"aclsExternallyManagedOn":null,"aclsExternalLink":null,"httpsEnabled":false}`)
+	if got := e.server.Writes; len(got) != 1 || got[0] != `PATCH /settings {"httpsEnabled":false}` {
+		t.Fatalf("writes = %q, want only the changed setting", got)
+	}
 	if e.server.Settings["httpsEnabled"] != false {
 		t.Errorf("httpsEnabled was not updated")
 	}
@@ -368,6 +370,48 @@ func TestValidateIsOffline(t *testing.T) {
 
 	e.edit("policy.hujson", "{", "{{")
 	e.wantExit(cli.ExitError, "", "validate", "-f", e.config())
+}
+
+func TestOnlyManagedDNSKeysAreRead(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\ndns:\n  searchPaths: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.server.Fail = map[string]int{"GET /dns/split-dns": 403, "GET /dns/nameservers": 403, "GET /dns/preferences": 403}
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+	if got := e.server.Reads; len(got) != 1 || got[0] != "/dns/searchpaths" {
+		t.Errorf("reads = %q, want only the search paths", got)
+	}
+}
+
+func TestSettingsMissingFromTheResponseAreNotInvented(t *testing.T) {
+	e := newEnv(t)
+	delete(e.server.Settings, "httpsEnabled")
+	e.importAll()
+	data, err := os.ReadFile(e.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "httpsEnabled") {
+		t.Errorf("a setting the API did not return was imported:\n%s", data)
+	}
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+
+	// Managing it anyway cannot be compared, so it fails instead of guessing.
+	e.edit("tailnet.yaml", "settings:", "settings:\n  httpsEnabled: false")
+	out := e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
+	wantContains(t, out, "current value is unknown", "httpsEnabled")
+}
+
+func TestUnsetContactIsOmittedByImport(t *testing.T) {
+	e := newEnv(t)
+	e.server.Contacts["security"] = ""
+	e.importAll()
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+
+	e.edit("tailnet.yaml", "contacts:", "contacts:\n  security: sec@example.com")
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites(`PATCH /contacts/security {"email":"sec@example.com"}`)
 }
 
 func TestFailedImportLeavesExistingFilesAlone(t *testing.T) {

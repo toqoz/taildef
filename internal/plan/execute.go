@@ -27,9 +27,9 @@ func Read(ctx context.Context, api tailnet.API, cfg *config.Config) (State, erro
 		s.Settings = &v
 	}
 	if cfg.DNS != nil {
-		v, err := api.DNS(ctx)
+		v, err := ReadDNS(ctx, api, *cfg.DNS)
 		if err != nil {
-			return State{}, fmt.Errorf("read dns: %w", err)
+			return State{}, err
 		}
 		s.DNS = &v
 	}
@@ -48,6 +48,40 @@ func Read(ctx context.Context, api tailnet.API, cfg *config.Config) (State, erro
 		s.Services = &v
 	}
 	return s, nil
+}
+
+// ReadDNS fetches the DNS settings that are set in want.
+func ReadDNS(ctx context.Context, api tailnet.API, want tailnet.DNS) (tailnet.DNS, error) {
+	var d tailnet.DNS
+	if want.MagicDNS != nil {
+		v, err := api.MagicDNS(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.magicDNS: %w", err)
+		}
+		d.MagicDNS = &v
+	}
+	if want.Nameservers != nil {
+		v, err := api.Nameservers(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.nameservers: %w", err)
+		}
+		d.Nameservers = &v
+	}
+	if want.SearchPaths != nil {
+		v, err := api.SearchPaths(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.searchPaths: %w", err)
+		}
+		d.SearchPaths = &v
+	}
+	if want.SplitDNS != nil {
+		v, err := api.SplitDNS(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.splitDNS: %w", err)
+		}
+		d.SplitDNS = &v
+	}
+	return d, nil
 }
 
 // Status is the outcome of one operation.

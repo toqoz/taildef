@@ -3,9 +3,12 @@
 package tsapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 
@@ -73,6 +76,10 @@ func New(opts Options) (tailnet.API, error) {
 			IDTokenFunc: func() (string, error) { return token, nil },
 		}
 	}
+	// Any resource accessor initializes the client: it fills in the default
+	// base URL and wraps the HTTP client with the configured credentials,
+	// both of which do() uses directly.
+	_ = c.TailnetSettings()
 	return &api{c: c}, nil
 }
 
@@ -106,77 +113,145 @@ func (a *api) SetPolicy(ctx context.Context, hujson, etag string) error {
 	return err
 }
 
+// settingsPath is requested directly instead of through the client library.
+// Its response type cannot tell a missing setting from false or zero, and its
+// update type always sends some settings as null. Reading and writing the
+// JSON object keeps exactly the keys that are present.
+const settingsPath = "settings"
+
 func (a *api) Settings(ctx context.Context) (tailnet.Settings, error) {
-	s, err := a.c.TailnetSettings().Get(ctx)
-	if err != nil {
+	var raw map[string]json.RawMessage
+	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &raw); err != nil {
 		return tailnet.Settings{}, err
 	}
-	role := string(s.UsersRoleAllowedToJoinExternalTailnets)
-	route := string(s.RouteSelection)
-	return tailnet.Settings{
-		ACLsExternallyManagedOn:                &s.ACLsExternallyManagedOn,
-		ACLsExternalLink:                       &s.ACLsExternalLink,
-		DevicesApprovalOn:                      &s.DevicesApprovalOn,
-		DevicesAutoUpdatesOn:                   &s.DevicesAutoUpdatesOn,
-		DevicesKeyDurationDays:                 &s.DevicesKeyDurationDays,
-		UsersApprovalOn:                        &s.UsersApprovalOn,
-		UsersRoleAllowedToJoinExternalTailnets: &role,
-		NetworkFlowLoggingOn:                   &s.NetworkFlowLoggingOn,
-		PostureIdentityCollectionOn:            &s.PostureIdentityCollectionOn,
-		HTTPSEnabled:                           &s.HTTPSEnabled,
-		RouteSelection:                         &route,
-	}, nil
+	var s tailnet.Settings
+	err := errors.Join(
+		setting(raw, "aclsExternallyManagedOn", &s.ACLsExternallyManagedOn),
+		setting(raw, "aclsExternalLink", &s.ACLsExternalLink),
+		setting(raw, "devicesApprovalOn", &s.DevicesApprovalOn),
+		setting(raw, "devicesAutoUpdatesOn", &s.DevicesAutoUpdatesOn),
+		setting(raw, "devicesKeyDurationDays", &s.DevicesKeyDurationDays),
+		setting(raw, "usersApprovalOn", &s.UsersApprovalOn),
+		setting(raw, "usersRoleAllowedToJoinExternalTailnets", &s.UsersRoleAllowedToJoinExternalTailnets),
+		setting(raw, "networkFlowLoggingOn", &s.NetworkFlowLoggingOn),
+		setting(raw, "postureIdentityCollectionOn", &s.PostureIdentityCollectionOn),
+		setting(raw, "httpsEnabled", &s.HTTPSEnabled),
+		setting(raw, "routeSelection", &s.RouteSelection),
+	)
+	return s, err
+}
+
+// setting decodes one key of the settings object, and leaves the field nil
+// when the key is absent or null.
+func setting[T any](raw map[string]json.RawMessage, key string, field **T) error {
+	value, ok := raw[key]
+	if !ok || string(value) == "null" {
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(value, &v); err != nil {
+		return fmt.Errorf("settings.%s: %w", key, err)
+	}
+	*field = &v
+	return nil
 }
 
 func (a *api) UpdateSettings(ctx context.Context, p tailnet.Settings) error {
-	req := tsclient.UpdateTailnetSettingsRequest{
-		ACLsExternallyManagedOn:     p.ACLsExternallyManagedOn,
-		ACLsExternalLink:            p.ACLsExternalLink,
-		DevicesApprovalOn:           p.DevicesApprovalOn,
-		DevicesAutoUpdatesOn:        p.DevicesAutoUpdatesOn,
-		DevicesKeyDurationDays:      p.DevicesKeyDurationDays,
-		UsersApprovalOn:             p.UsersApprovalOn,
-		NetworkFlowLoggingOn:        p.NetworkFlowLoggingOn,
-		PostureIdentityCollectionOn: p.PostureIdentityCollectionOn,
-		HTTPSEnabled:                p.HTTPSEnabled,
+	patch := map[string]any{}
+	put(patch, "aclsExternallyManagedOn", p.ACLsExternallyManagedOn)
+	put(patch, "aclsExternalLink", p.ACLsExternalLink)
+	put(patch, "devicesApprovalOn", p.DevicesApprovalOn)
+	put(patch, "devicesAutoUpdatesOn", p.DevicesAutoUpdatesOn)
+	put(patch, "devicesKeyDurationDays", p.DevicesKeyDurationDays)
+	put(patch, "usersApprovalOn", p.UsersApprovalOn)
+	put(patch, "usersRoleAllowedToJoinExternalTailnets", p.UsersRoleAllowedToJoinExternalTailnets)
+	put(patch, "networkFlowLoggingOn", p.NetworkFlowLoggingOn)
+	put(patch, "postureIdentityCollectionOn", p.PostureIdentityCollectionOn)
+	put(patch, "httpsEnabled", p.HTTPSEnabled)
+	put(patch, "routeSelection", p.RouteSelection)
+	if len(patch) == 0 {
+		return nil
 	}
-	if p.UsersRoleAllowedToJoinExternalTailnets != nil {
-		req.UsersRoleAllowedToJoinExternalTailnets = tsclient.PointerTo(tsclient.RoleAllowedToJoinExternalTailnets(*p.UsersRoleAllowedToJoinExternalTailnets))
-	}
-	if p.RouteSelection != nil {
-		req.RouteSelection = tsclient.PointerTo(tsclient.RouteSelection(*p.RouteSelection))
-	}
-	return a.c.TailnetSettings().Update(ctx, req)
+	return a.do(ctx, http.MethodPatch, settingsPath, patch, nil)
 }
 
-func (a *api) DNS(ctx context.Context) (tailnet.DNS, error) {
-	dns := a.c.DNS()
-	prefs, err := dns.Preferences(ctx)
+func put[T any](patch map[string]any, key string, value *T) {
+	if value != nil {
+		patch[key] = *value
+	}
+}
+
+// do sends one JSON request below the tailnet, with the credentials the
+// client library was configured with.
+func (a *api) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(data)
+	}
+	u := a.c.BaseURL.JoinPath("api", "v2", "tailnet", a.c.Tailnet, path)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return tailnet.DNS{}, fmt.Errorf("preferences: %w", err)
+		return err
 	}
-	nameservers, err := dns.Nameservers(ctx)
+	req.Header.Set("User-Agent", a.c.UserAgent)
+	req.Header.Set("Accept", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if a.c.APIKey != "" {
+		req.SetBasicAuth(a.c.APIKey, "")
+	}
+	res, err := a.c.HTTP.Do(req)
 	if err != nil {
-		return tailnet.DNS{}, fmt.Errorf("nameservers: %w", err)
+		return err
 	}
-	searchPaths, err := dns.SearchPaths(ctx)
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
 	if err != nil {
-		return tailnet.DNS{}, fmt.Errorf("search paths: %w", err)
+		return err
 	}
-	split, err := dns.SplitDNS(ctx)
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		apiErr := tsclient.APIError{Status: res.StatusCode}
+		if json.Unmarshal(data, &apiErr) != nil || apiErr.Message == "" {
+			apiErr.Message = http.StatusText(res.StatusCode)
+		}
+		apiErr.Status = res.StatusCode
+		return apiErr
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+func (a *api) MagicDNS(ctx context.Context) (bool, error) {
+	prefs, err := a.c.DNS().Preferences(ctx)
 	if err != nil {
-		return tailnet.DNS{}, fmt.Errorf("split DNS: %w", err)
+		return false, err
 	}
-	splitDNS := map[string][]string(split)
-	if splitDNS == nil {
-		splitDNS = map[string][]string{}
+	return prefs.MagicDNS, nil
+}
+
+func (a *api) Nameservers(ctx context.Context) ([]string, error) {
+	v, err := a.c.DNS().Nameservers(ctx)
+	return *nonNil(v), err
+}
+
+func (a *api) SearchPaths(ctx context.Context) ([]string, error) {
+	v, err := a.c.DNS().SearchPaths(ctx)
+	return *nonNil(v), err
+}
+
+func (a *api) SplitDNS(ctx context.Context) (map[string][]string, error) {
+	v, err := a.c.DNS().SplitDNS(ctx)
+	if v == nil {
+		return map[string][]string{}, err
 	}
-	return tailnet.DNS{
-		MagicDNS:    &prefs.MagicDNS,
-		Nameservers: nonNil(nameservers),
-		SearchPaths: nonNil(searchPaths),
-		SplitDNS:    &splitDNS,
-	}, nil
+	return v, err
 }
 
 func nonNil(v []string) *[]string {
@@ -209,10 +284,18 @@ func (a *api) Contacts(ctx context.Context) (tailnet.Contacts, error) {
 		return tailnet.Contacts{}, err
 	}
 	return tailnet.Contacts{
-		Account:  &c.Account.Email,
-		Support:  &c.Support.Email,
-		Security: &c.Security.Email,
+		Account:  nonEmpty(c.Account.Email),
+		Support:  nonEmpty(c.Support.Email),
+		Security: nonEmpty(c.Security.Email),
 	}, nil
+}
+
+// nonEmpty reports a contact without an address as not set.
+func nonEmpty(email string) *string {
+	if email == "" {
+		return nil
+	}
+	return &email
 }
 
 func (a *api) SetContact(ctx context.Context, kind, email string) error {
