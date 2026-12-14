@@ -287,6 +287,25 @@ func TestPlanShowsControlCharactersEscaped(t *testing.T) {
 	}
 }
 
+func TestOAuthClientAuthenticatesEveryRequest(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.server.OAuthClientID, e.server.OAuthClientSecret = "client-id", "client-secret"
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+
+	// Settings go through taildef's own requests and DNS through the client
+	// library. Both must carry the access token.
+	var out bytes.Buffer
+	app := cli.App{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, OAuthClientID: "client-id", OAuthClientSecret: "client-secret"})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "--yes", "-f", e.config()}); code != cli.ExitOK {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitOK, out.String())
+	}
+	e.wantWrites("PATCH /settings", "POST /dns/preferences")
+}
+
 func TestFailedConfirmationReadAppliesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()

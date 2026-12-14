@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	tsclient "tailscale.com/client/tailscale/v2"
 
@@ -41,17 +42,18 @@ func New(opts Options) (*Client, error) {
 	if err := tailnet.CheckName(opts.Tailnet); err != nil {
 		return nil, fmt.Errorf("tailnet: %w", err)
 	}
-	c := &tsclient.Client{
-		Tailnet:   opts.Tailnet,
-		UserAgent: "taildef",
-	}
+	// The base URL, the HTTP client and the credentials are set up here and
+	// not left to the client library's defaults, because do() sends requests
+	// with them directly.
+	base := defaultBaseURL
 	if opts.BaseURL != "" {
 		u, err := url.Parse(opts.BaseURL)
 		if err != nil {
 			return nil, fmt.Errorf("base URL: %w", err)
 		}
-		c.BaseURL = u
+		base = u
 	}
+	httpClient := &http.Client{Timeout: time.Minute}
 
 	methods := 0
 	for _, set := range []bool{opts.APIKey != "", opts.OAuthClientSecret != "", opts.IDToken != ""} {
@@ -59,30 +61,39 @@ func New(opts Options) (*Client, error) {
 			methods++
 		}
 	}
+	var auth tsclient.Auth
 	switch {
 	case methods == 0:
 		return nil, errors.New("no credentials: set TAILSCALE_API_KEY, or TAILSCALE_OAUTH_CLIENT_ID with TAILSCALE_OAUTH_CLIENT_SECRET or TAILSCALE_ID_TOKEN")
 	case methods > 1:
 		return nil, errors.New("ambiguous credentials: set only one of TAILSCALE_API_KEY, TAILSCALE_OAUTH_CLIENT_SECRET and TAILSCALE_ID_TOKEN")
 	case opts.APIKey != "":
-		c.APIKey = opts.APIKey
+		// Sent as basic authentication with each request.
 	case opts.OAuthClientID == "":
 		return nil, errors.New("TAILSCALE_OAUTH_CLIENT_ID is required")
 	case opts.OAuthClientSecret != "":
-		c.Auth = &tsclient.OAuth{ClientID: opts.OAuthClientID, ClientSecret: opts.OAuthClientSecret}
+		auth = &tsclient.OAuth{ClientID: opts.OAuthClientID, ClientSecret: opts.OAuthClientSecret}
 	default:
 		token := opts.IDToken
-		c.Auth = &tsclient.IdentityFederation{
+		auth = &tsclient.IdentityFederation{
 			ClientID:    opts.OAuthClientID,
 			IDTokenFunc: func() (string, error) { return token, nil },
 		}
 	}
-	// Any resource accessor initializes the client: it fills in the default
-	// base URL and wraps the HTTP client with the configured credentials,
-	// both of which do() uses directly.
-	_ = c.TailnetSettings()
-	return &Client{c: c}, nil
+	if auth != nil {
+		// The returned client adds an access token to every request.
+		httpClient = auth.HTTPClient(httpClient, base.String())
+	}
+	return &Client{c: &tsclient.Client{
+		Tailnet:   opts.Tailnet,
+		UserAgent: "taildef",
+		BaseURL:   base,
+		HTTP:      httpClient,
+		APIKey:    opts.APIKey,
+	}}, nil
 }
+
+var defaultBaseURL = &url.URL{Scheme: "https", Host: "api.tailscale.com"}
 
 // Client is the API of one tailnet.
 type Client struct {

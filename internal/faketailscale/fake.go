@@ -32,6 +32,10 @@ type Server struct {
 	// Tailnet and APIKey are what a request must present.
 	Tailnet string
 	APIKey  string
+	// OAuthClientID and OAuthClientSecret, when set, can be exchanged for
+	// an access token that requests may present instead of APIKey.
+	OAuthClientID     string
+	OAuthClientSecret string
 
 	Policy      string
 	Settings    map[string]any
@@ -127,7 +131,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if key, _, ok := r.BasicAuth(); !ok || key != s.APIKey {
+	const accessToken = "fake-access-token"
+	if r.URL.Path == "/api/v2/oauth/token" {
+		id, secret, ok := r.BasicAuth()
+		if !ok {
+			id, secret = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
+		}
+		if s.OAuthClientID == "" || id != s.OAuthClientID || secret != s.OAuthClientSecret {
+			fail(w, http.StatusUnauthorized, "invalid client credentials")
+			return
+		}
+		reply(w, map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 3600})
+		return
+	}
+	key, _, basic := r.BasicAuth()
+	bearer := s.OAuthClientID != "" && r.Header.Get("Authorization") == "Bearer "+accessToken
+	if !bearer && (!basic || key != s.APIKey) {
 		fail(w, http.StatusUnauthorized, "API token invalid")
 		return
 	}
