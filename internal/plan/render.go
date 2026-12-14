@@ -1,0 +1,180 @@
+package plan
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Render writes a human-readable description of the plan.
+func Render(w io.Writer, p Plan) {
+	for _, op := range p.Ops {
+		RenderOp(w, op)
+	}
+	for _, n := range p.Notices {
+		fmt.Fprintf(w, "note: %s\n", n)
+	}
+	if p.Empty() {
+		fmt.Fprintln(w, "No changes. The tailnet matches the configuration.")
+		return
+	}
+	fmt.Fprintf(w, "\n%d change(s) to apply.\n", len(p.Ops))
+}
+
+// RenderOp writes one operation with the values it changes.
+func RenderOp(w io.Writer, op Op) {
+	line := func(format string, args ...any) {
+		fmt.Fprintf(w, "    "+format+"\n", args...)
+	}
+	switch op := op.(type) {
+	case PolicyUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		for _, l := range unifiedDiff(formatPolicy(op.Old), formatPolicy(op.New), 3) {
+			line("%s", l)
+		}
+	case SettingsUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		for _, c := range op.Changes {
+			line("%s: %s -> %s", c.Name, c.Old, c.New)
+		}
+	case MagicDNSUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		line("%t -> %t", op.Old, op.New)
+	case NameserversUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		line("%s -> %s", list(op.Old), list(op.New))
+	case SearchPathsUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		line("%s -> %s", list(op.Old), list(op.New))
+	case SplitDNSUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		for _, domain := range slices.Sorted(maps.Keys(op.Patch)) {
+			old, existed := op.Old[domain]
+			switch servers := op.Patch[domain]; {
+			case servers == nil:
+				line("- %s: %s", domain, list(old))
+			case !existed:
+				line("+ %s: %s", domain, list(servers))
+			default:
+				line("~ %s: %s -> %s", domain, list(old), list(servers))
+			}
+		}
+	case ContactUpdate:
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		line("%s -> %s", quote(op.Old), quote(op.New))
+	case ServicePut:
+		if op.Old == nil {
+			fmt.Fprintf(w, "+ %s\n", op.Target())
+			line("ports: %s", list(op.New.Ports))
+			line("tags: %s", list(op.New.Tags))
+			line("comment: %s", quote(op.New.Comment))
+			return
+		}
+		fmt.Fprintf(w, "~ %s\n", op.Target())
+		if !sameSet(op.Old.Ports, op.New.Ports) {
+			line("ports: %s -> %s", list(op.Old.Ports), list(op.New.Ports))
+		}
+		if !sameSet(op.Old.Tags, op.New.Tags) {
+			line("tags: %s -> %s", list(op.Old.Tags), list(op.New.Tags))
+		}
+		if op.Old.Comment != op.New.Comment {
+			line("comment: %s -> %s", quote(op.Old.Comment), quote(op.New.Comment))
+		}
+	case ServiceDelete:
+		fmt.Fprintf(w, "- %s\n", op.Target())
+	default:
+		fmt.Fprintf(w, "? %s\n", op.Target())
+	}
+}
+
+func list(v []string) string {
+	if v == nil {
+		v = []string{}
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// unifiedDiff returns the line diff of a and b with the given number of
+// context lines around each change.
+func unifiedDiff(a, b string, context int) []string {
+	x, y := splitLines(a), splitLines(b)
+
+	// Longest common subsequence table, filled from the end so that the
+	// walk below runs forward.
+	lcs := make([][]int, len(x)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(y)+1)
+	}
+	for i := len(x) - 1; i >= 0; i-- {
+		for j := len(y) - 1; j >= 0; j-- {
+			if x[i] == y[j] {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+
+	type edit struct {
+		kind byte // ' ', '-', '+'
+		text string
+	}
+	var edits []edit
+	i, j := 0, 0
+	for i < len(x) || j < len(y) {
+		switch {
+		case i < len(x) && j < len(y) && x[i] == y[j]:
+			edits = append(edits, edit{' ', x[i]})
+			i++
+			j++
+		case j == len(y) || (i < len(x) && lcs[i+1][j] >= lcs[i][j+1]):
+			edits = append(edits, edit{'-', x[i]})
+			i++
+		default:
+			edits = append(edits, edit{'+', y[j]})
+			j++
+		}
+	}
+
+	// Keep only the lines within reach of a change.
+	keep := make([]bool, len(edits))
+	for k, e := range edits {
+		if e.kind == ' ' {
+			continue
+		}
+		for n := max(0, k-context); n <= min(len(edits)-1, k+context); n++ {
+			keep[n] = true
+		}
+	}
+	var out []string
+	skipped := false
+	for k, e := range edits {
+		if !keep[k] {
+			skipped = true
+			continue
+		}
+		if skipped && len(out) > 0 {
+			out = append(out, "...")
+		}
+		skipped = false
+		out = append(out, string(e.kind)+" "+e.text)
+	}
+	return out
+}
+
+func splitLines(s string) []string {
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
