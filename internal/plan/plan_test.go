@@ -116,13 +116,17 @@ func TestUnifiedDiff(t *testing.T) {
 	a := "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
 	b := "1\n2\n3\n4\nfive\n6\n7\n8\n9\nten\n"
 	got := strings.Join(unifiedDiff(a, b, 1), "\n")
-	want := "  4\n- 5\n+ five\n  6\n...\n  9\n+ ten"
+	want := "@@ -4 +4 @@\n  4\n- 5\n+ five\n  6\n@@ -9 +9 @@\n  9\n+ ten"
 	if got != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
 	}
 	// A missing final newline is a visible difference.
-	if d := strings.Join(unifiedDiff("{}\n", "{}", 0), "\n"); d != "- {}\n+ {} (no newline at end of file)" {
+	if d := strings.Join(unifiedDiff("{}\n", "{}", 0), "\n"); d != "@@ -1 +1 @@\n- {}\n+ {}  <- no newline at end of file" {
 		t.Errorf("diff of a removed final newline = %q", d)
+	}
+	// The marker is not part of the compared text.
+	if d := unifiedDiff("x  <- no newline at end of file\n", "x", 0); len(d) != 3 {
+		t.Errorf("diff = %q, want the two lines shown as different", d)
 	}
 	if d := unifiedDiff(a, a, 3); len(d) != 0 {
 		t.Errorf("diff of equal inputs = %q", d)
@@ -140,12 +144,12 @@ func TestUnifiedDiffOfLargeInputsIsBounded(t *testing.T) {
 	// A small edit in a large file aligns only the changed region.
 	big := lines(50000, "line ")
 	got := unifiedDiff(big, strings.Replace(big, "line 25000\n", "changed\n", 1), 1)
-	want := []string{"  line 24999", "- line 25000", "+ changed", "  line 25001"}
+	want := []string{"@@ -25000 +25000 @@", "  line 24999", "- line 25000", "+ changed", "  line 25001"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("diff = %q, want %q", got, want)
 	}
 	// Two unrelated large files are shown as replaced, without a table.
-	if got := unifiedDiff(lines(5000, "a "), lines(5000, "b "), 0); len(got) != 10000 {
-		t.Errorf("diff has %d lines, want 10000", len(got))
+	if got := unifiedDiff(lines(5000, "a "), lines(5000, "b "), 0); len(got) != 10001 {
+		t.Errorf("diff has %d lines, want 10001", len(got))
 	}
 }

@@ -190,31 +190,43 @@ func unifiedDiff(a, b string, context int) []string {
 			keep[n] = true
 		}
 	}
+	// Each run of kept lines starts with the line numbers it begins at in
+	// the old and the new text, since identical lines can occur in several
+	// places and the surrounding context does not always tell them apart.
 	var out []string
-	skipped := false
+	oldLine, newLine := 1, 1
+	inHunk := false
 	for k, e := range edits {
-		if !keep[k] {
-			skipped = true
-			continue
+		if keep[k] {
+			if !inHunk {
+				out = append(out, fmt.Sprintf("@@ -%d +%d @@", oldLine, newLine))
+			}
+			text, terminated := strings.CutSuffix(e.text, "\n")
+			if !terminated {
+				text += "  <- no newline at end of file"
+			}
+			out = append(out, string(e.kind)+" "+text)
 		}
-		if skipped && len(out) > 0 {
-			out = append(out, "...")
+		inHunk = keep[k]
+		if e.kind != '+' {
+			oldLine++
 		}
-		skipped = false
-		out = append(out, string(e.kind)+" "+e.text)
+		if e.kind != '-' {
+			newLine++
+		}
 	}
 	return out
 }
 
-// splitLines splits s into lines. A last line without a newline is marked,
-// so that two texts that differ only there do not produce an empty diff.
+// splitLines splits s into lines that keep their newline, so that a last
+// line without one differs from the same line with one.
 func splitLines(s string) []string {
 	if s == "" {
 		return nil
 	}
-	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-	if !strings.HasSuffix(s, "\n") {
-		lines[len(lines)-1] += " (no newline at end of file)"
+	lines := strings.SplitAfter(s, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
 	}
 	return lines
 }

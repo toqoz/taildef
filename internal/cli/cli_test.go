@@ -236,7 +236,7 @@ func TestPolicyChange(t *testing.T) {
 	e.edit("policy.hujson", "// Everyone can reach everything.", "// Everyone can reach everything, for now.")
 
 	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, "~ policy", "- \t\t// Everyone can reach everything.", "+ \t\t// Everyone can reach everything, for now.")
+	wantContains(t, out, "~ policy", "@@ -2 +2 @@", "- \t\t// Everyone can reach everything.", "+ \t\t// Everyone can reach everything, for now.")
 	if n := strings.Count(out, "\n    -"); n != 1 {
 		t.Errorf("the diff removes %d lines, want only the changed one:\n%s", n, out)
 	}
