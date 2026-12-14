@@ -263,15 +263,15 @@ func diffSetting[T comparable](op *SettingsUpdate, name string, want, have *T, p
 func diffDNS(want, have tailnet.DNS) []Op {
 	var ops []Op
 	// Nameservers go before MagicDNS, which depends on them.
-	if want.Nameservers != nil && !slices.Equal(*want.Nameservers, derefSlice(have.Nameservers)) {
-		ops = append(ops, NameserversUpdate{Old: derefSlice(have.Nameservers), New: *want.Nameservers})
+	if want.Nameservers != nil && !slices.Equal(*want.Nameservers, deref(have.Nameservers)) {
+		ops = append(ops, NameserversUpdate{Old: deref(have.Nameservers), New: *want.Nameservers})
 	}
 	if want.MagicDNS != nil && *want.MagicDNS != deref(have.MagicDNS) {
 		ops = append(ops, MagicDNSUpdate{Old: deref(have.MagicDNS), New: *want.MagicDNS})
 	}
 	// Search paths are ordered: resolvers try them in sequence.
-	if want.SearchPaths != nil && !slices.Equal(*want.SearchPaths, derefSlice(have.SearchPaths)) {
-		ops = append(ops, SearchPathsUpdate{Old: derefSlice(have.SearchPaths), New: *want.SearchPaths})
+	if want.SearchPaths != nil && !slices.Equal(*want.SearchPaths, deref(have.SearchPaths)) {
+		ops = append(ops, SearchPathsUpdate{Old: deref(have.SearchPaths), New: *want.SearchPaths})
 	}
 	if want.SplitDNS != nil {
 		current := map[string][]string{}
@@ -364,13 +364,6 @@ func deref[T any](p *T) T {
 	if p == nil {
 		var zero T
 		return zero
-	}
-	return *p
-}
-
-func derefSlice(p *[]string) []string {
-	if p == nil {
-		return nil
 	}
 	return *p
 }
