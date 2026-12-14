@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Render writes a human-readable description of the plan.
@@ -24,12 +25,33 @@ func Render(w io.Writer, p Plan) {
 // Each operation writes itself as a header line and the values it changes.
 
 func header(w io.Writer, mark string, op Op) {
-	fmt.Fprintf(w, "%s %s\n", mark, op.Target())
+	fmt.Fprintf(w, "%s %s\n", mark, visible(op.Target()))
 }
 
 func line(w io.Writer, format string, args ...any) {
-	fmt.Fprintf(w, "    "+format+"\n", args...)
+	fmt.Fprintf(w, "    %s\n", visible(fmt.Sprintf(format, args...)))
 }
+
+// visible replaces control characters with their escaped form. The values
+// shown come from the tailnet and from files under review. Sent to a terminal
+// as they are, escape sequences in them could hide or rewrite lines of the
+// plan that someone is about to approve.
+func visible(s string) string {
+	if !strings.ContainsFunc(s, isControl) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if isControl(r) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isControl(r rune) bool { return unicode.IsControl(r) && r != '\t' }
 
 func (o PolicyUpdate) render(w io.Writer) {
 	header(w, "~", o)
@@ -101,7 +123,7 @@ func (o ServicePut) render(w io.Writer) {
 }
 
 func (o ServiceDelete) render(w io.Writer) {
-	fmt.Fprintf(w, "- %s (not declared)\n", o.Target())
+	fmt.Fprintf(w, "- %s (not declared)\n", visible(o.Target()))
 	line(w, "ports: %s", list(o.Old.Ports))
 	line(w, "tags: %s", list(o.Old.Tags))
 	line(w, "comment: %s", quote(o.Old.Comment))

@@ -275,6 +275,18 @@ func TestApplyIgnoresAnUnmanagedSplitDNSDomainChangedDuringConfirmation(t *testi
 	e.wantWrites(`PATCH /dns/split-dns {"corp.example.com":["10.0.0.54"]}`)
 }
 
+func TestPlanShowsControlCharactersEscaped(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	// An escape sequence that would erase the line before it on a terminal.
+	e.edit("policy.hujson", "// Example policy.", "// Example policy.\x1b[1A\x1b[2K")
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, `\u001b[1A\u001b[2K`)
+	if strings.ContainsRune(out, '\x1b') {
+		t.Errorf("the plan contains a raw escape character:\n%q", out)
+	}
+}
+
 func TestFailedConfirmationReadAppliesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
