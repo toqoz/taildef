@@ -2,7 +2,7 @@
 
 Declarative tailnet management without state files.
 
-> **Status: pre-release.** The tests run against an in-memory fake of the Tailscale API. Nobody has confirmed the behavior described here against the real API yet. Use a test tailnet first, and read every plan before you apply it.
+> **Status: pre-release.** taildef has run against the real Tailscale API with an API access token only. OAuth clients and workload identity federation are untested against the real API. Use a test tailnet first, and read every plan before you apply it.
 
 taildef keeps the tailnet-wide configuration of a [Tailscale](https://tailscale.com) network in Git. You write the desired state in a YAML file and a policy file. Tailscale holds the current state. `taildef plan` and `taildef apply` read the current state on every run and compare it with the files. taildef therefore needs no state file, no lock database, and no daemon.
 
@@ -239,7 +239,16 @@ nix develop   # or use any Go toolchain that satisfies go.mod
 go test ./...
 ```
 
-The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. No test contacts a real tailnet.
+The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. `go test ./...` contacts no real tailnet.
+
+The smoke test runs the built binary against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing.
+
+```sh
+TAILDEF_SMOKE_TAILNET=example.ts.net TAILSCALE_API_KEY=tskey-api-... \
+	go test -tags smoke -run TestSmoke -count=1 -v ./cmd/taildef
+```
+
+To also change the security contact, set `TAILDEF_SMOKE_CONTACT` to an email address. Tailscale then sends verification mail to that address.
 
 ## License
 
