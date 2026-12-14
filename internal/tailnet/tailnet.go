@@ -1,9 +1,8 @@
-// Package tailnet defines the tailnet-wide objects taildef manages and the
-// API surface it needs. It does not depend on any API client.
+// Package tailnet defines the tailnet-wide objects taildef manages. It does
+// not depend on any API client.
 package tailnet
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,39 +91,4 @@ type Service struct {
 type Policy struct {
 	HuJSON string
 	ETag   string
-}
-
-// API is the subset of the Tailscale API that taildef uses. Every call is
-// scoped to one tailnet.
-type API interface {
-	Policy(ctx context.Context) (Policy, error)
-	// ValidatePolicy checks the policy and runs its tests on the server
-	// without storing it.
-	ValidatePolicy(ctx context.Context, hujson string) error
-	// SetPolicy stores the policy if the stored version still has the given
-	// ETag, and returns ErrPolicyConflict otherwise.
-	SetPolicy(ctx context.Context, hujson, etag string) error
-
-	Settings(ctx context.Context) (Settings, error)
-	UpdateSettings(ctx context.Context, patch Settings) error
-
-	// The DNS settings are read one by one, so that a configuration that
-	// manages some of them needs no access to the others.
-	MagicDNS(ctx context.Context) (bool, error)
-	Nameservers(ctx context.Context) ([]string, error)
-	SearchPaths(ctx context.Context) ([]string, error)
-	SplitDNS(ctx context.Context) (map[string][]string, error)
-	SetMagicDNS(ctx context.Context, on bool) error
-	SetNameservers(ctx context.Context, nameservers []string) error
-	SetSearchPaths(ctx context.Context, searchPaths []string) error
-	// UpdateSplitDNS sets the nameservers of the given domains. A nil list
-	// removes the domain. Domains not mentioned are left unchanged.
-	UpdateSplitDNS(ctx context.Context, patch map[string][]string) error
-
-	Contacts(ctx context.Context) (Contacts, error)
-	SetContact(ctx context.Context, kind, email string) error
-
-	Services(ctx context.Context) ([]Service, error)
-	PutService(ctx context.Context, svc Service) error
-	DeleteService(ctx context.Context, name string) error
 }

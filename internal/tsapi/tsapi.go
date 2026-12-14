@@ -1,5 +1,6 @@
-// Package tsapi implements tailnet.API with the official Tailscale client.
-// Client types do not leave this package.
+// Package tsapi reads and writes a tailnet through the Tailscale API, with
+// the official Tailscale client. The types of that client do not leave this
+// package.
 package tsapi
 
 import (
@@ -33,10 +34,10 @@ type Options struct {
 	IDToken string
 }
 
-// New returns an API client bound to one tailnet. The tailnet is always sent
+// New returns a client bound to one tailnet. The tailnet is always sent
 // by name, so credentials that belong to another tailnet are rejected by the
 // server.
-func New(opts Options) (tailnet.API, error) {
+func New(opts Options) (*Client, error) {
 	if err := tailnet.CheckName(opts.Tailnet); err != nil {
 		return nil, fmt.Errorf("tailnet: %w", err)
 	}
@@ -80,14 +81,15 @@ func New(opts Options) (tailnet.API, error) {
 	// base URL and wraps the HTTP client with the configured credentials,
 	// both of which do() uses directly.
 	_ = c.TailnetSettings()
-	return &api{c: c}, nil
+	return &Client{c: c}, nil
 }
 
-type api struct {
+// Client is the API of one tailnet.
+type Client struct {
 	c *tsclient.Client
 }
 
-func (a *api) Policy(ctx context.Context) (tailnet.Policy, error) {
+func (a *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
 	raw, err := a.c.PolicyFile().Raw(ctx)
 	if err != nil {
 		return tailnet.Policy{}, err
@@ -95,11 +97,11 @@ func (a *api) Policy(ctx context.Context) (tailnet.Policy, error) {
 	return tailnet.Policy{HuJSON: raw.HuJSON, ETag: raw.ETag}, nil
 }
 
-func (a *api) ValidatePolicy(ctx context.Context, hujson string) error {
+func (a *Client) ValidatePolicy(ctx context.Context, hujson string) error {
 	return a.c.PolicyFile().Validate(ctx, hujson)
 }
 
-func (a *api) SetPolicy(ctx context.Context, hujson, etag string) error {
+func (a *Client) SetPolicy(ctx context.Context, hujson, etag string) error {
 	// Without an ETag the write would be unconditional and could overwrite
 	// a concurrent change.
 	if etag == "" {
@@ -119,7 +121,7 @@ func (a *api) SetPolicy(ctx context.Context, hujson, etag string) error {
 // JSON object keeps exactly the keys that are present.
 const settingsPath = "settings"
 
-func (a *api) Settings(ctx context.Context) (tailnet.Settings, error) {
+func (a *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
 	var s tailnet.Settings
 	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &s); err != nil {
 		return tailnet.Settings{}, err
@@ -136,13 +138,13 @@ func (a *api) Settings(ctx context.Context) (tailnet.Settings, error) {
 	return s, nil
 }
 
-func (a *api) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {
+func (a *Client) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {
 	return a.do(ctx, http.MethodPatch, settingsPath, patch, nil)
 }
 
 // do sends one JSON request below the tailnet, with the credentials the
 // client library was configured with.
-func (a *api) do(ctx context.Context, method, path string, in, out any) error {
+func (a *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -191,7 +193,7 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) error {
 // which returns false or an empty list when the response lacks the key.
 // Importing that would record "no nameservers" for a tailnet that has some.
 
-func (a *api) MagicDNS(ctx context.Context) (bool, error) {
+func (a *Client) MagicDNS(ctx context.Context) (bool, error) {
 	// A pointer tells null from false.
 	var on *bool
 	if err := a.getField(ctx, "dns/preferences", "magicDNS", &on); err != nil {
@@ -203,13 +205,13 @@ func (a *api) MagicDNS(ctx context.Context) (bool, error) {
 	return *on, nil
 }
 
-func (a *api) Nameservers(ctx context.Context) ([]string, error) {
+func (a *Client) Nameservers(ctx context.Context) ([]string, error) {
 	var list []string
 	err := a.getField(ctx, "dns/nameservers", "dns", &list)
 	return nonNil(list), err
 }
 
-func (a *api) SearchPaths(ctx context.Context) ([]string, error) {
+func (a *Client) SearchPaths(ctx context.Context) ([]string, error) {
 	var list []string
 	err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list)
 	return nonNil(list), err
@@ -217,7 +219,7 @@ func (a *api) SearchPaths(ctx context.Context) ([]string, error) {
 
 // getField reads one key of a JSON object response. The key must be present;
 // a null value leaves out unchanged, which for a list means empty.
-func (a *api) getField(ctx context.Context, path, key string, out any) error {
+func (a *Client) getField(ctx context.Context, path, key string, out any) error {
 	var object map[string]json.RawMessage
 	if err := a.do(ctx, http.MethodGet, path, nil, &object); err != nil {
 		return err
@@ -229,7 +231,7 @@ func (a *api) getField(ctx context.Context, path, key string, out any) error {
 	return json.Unmarshal(value, out)
 }
 
-func (a *api) SplitDNS(ctx context.Context) (map[string][]string, error) {
+func (a *Client) SplitDNS(ctx context.Context) (map[string][]string, error) {
 	v, err := a.c.DNS().SplitDNS(ctx)
 	if v == nil {
 		return map[string][]string{}, err
@@ -244,24 +246,24 @@ func nonNil(v []string) []string {
 	return v
 }
 
-func (a *api) SetMagicDNS(ctx context.Context, on bool) error {
+func (a *Client) SetMagicDNS(ctx context.Context, on bool) error {
 	return a.c.DNS().SetPreferences(ctx, tsclient.DNSPreferences{MagicDNS: on})
 }
 
-func (a *api) SetNameservers(ctx context.Context, nameservers []string) error {
+func (a *Client) SetNameservers(ctx context.Context, nameservers []string) error {
 	return a.c.DNS().SetNameservers(ctx, nonNil(nameservers))
 }
 
-func (a *api) SetSearchPaths(ctx context.Context, searchPaths []string) error {
+func (a *Client) SetSearchPaths(ctx context.Context, searchPaths []string) error {
 	return a.c.DNS().SetSearchPaths(ctx, nonNil(searchPaths))
 }
 
-func (a *api) UpdateSplitDNS(ctx context.Context, patch map[string][]string) error {
+func (a *Client) UpdateSplitDNS(ctx context.Context, patch map[string][]string) error {
 	_, err := a.c.DNS().UpdateSplitDNS(ctx, tsclient.SplitDNSRequest(patch))
 	return err
 }
 
-func (a *api) Contacts(ctx context.Context) (tailnet.Contacts, error) {
+func (a *Client) Contacts(ctx context.Context) (tailnet.Contacts, error) {
 	c, err := a.c.Contacts().Get(ctx)
 	if err != nil {
 		return tailnet.Contacts{}, err
@@ -281,7 +283,7 @@ func nonEmpty(email string) *string {
 	return &email
 }
 
-func (a *api) SetContact(ctx context.Context, kind, email string) error {
+func (a *Client) SetContact(ctx context.Context, kind, email string) error {
 	return a.c.Contacts().Update(ctx, tsclient.ContactType(kind), tsclient.UpdateContactRequest{Email: &email})
 }
 
@@ -289,7 +291,7 @@ func (a *api) SetContact(ctx context.Context, kind, email string) error {
 // client library's type. That type would drop every field it does not list,
 // and an update would then clear those fields on the server.
 
-func (a *api) Services(ctx context.Context) ([]tailnet.Service, error) {
+func (a *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 	// Read through getField for the same reason as the DNS lists: a
 	// response without the list must not be taken for "no services", which
 	// would plan every declared service as a creation.
@@ -318,7 +320,7 @@ func (a *api) Services(ctx context.Context) ([]tailnet.Service, error) {
 	return out, nil
 }
 
-func (a *api) PutService(ctx context.Context, s tailnet.Service) error {
+func (a *Client) PutService(ctx context.Context, s tailnet.Service) error {
 	object := map[string]any{"name": s.Name}
 	for key, value := range s.Other {
 		object[key] = value
@@ -335,6 +337,6 @@ func (a *api) PutService(ctx context.Context, s tailnet.Service) error {
 	return a.do(ctx, http.MethodPut, "vip-services/"+url.PathEscape(s.Name), object, nil)
 }
 
-func (a *api) DeleteService(ctx context.Context, name string) error {
+func (a *Client) DeleteService(ctx context.Context, name string) error {
 	return a.c.Services().Delete(ctx, name)
 }

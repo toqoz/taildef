@@ -15,7 +15,7 @@ import (
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/plan"
-	"github.com/toqoz/taildef/internal/tailnet"
+	"github.com/toqoz/taildef/internal/tsapi"
 )
 
 // Exit codes. ExitDiff is returned by plan when the tailnet differs from the
@@ -48,7 +48,7 @@ type App struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	// NewAPI returns a client bound to the named tailnet.
-	NewAPI func(tailnet string) (tailnet.API, error)
+	NewAPI func(tailnet string) (*tsapi.Client, error)
 }
 
 // Run executes one command and returns the process exit code.
@@ -142,7 +142,7 @@ func (a App) runValidate(ctx context.Context, args []string) (int, error) {
 // prepare loads the configuration, reads the current state and builds the
 // plan. A changed policy is validated by the API here, before anything is
 // written, so that failing policy tests block every other change as well.
-func (a App) prepare(ctx context.Context, file string) (*config.Config, tailnet.API, plan.Plan, error) {
+func (a App) prepare(ctx context.Context, file string) (*config.Config, *tsapi.Client, plan.Plan, error) {
 	cfg, err := config.Load(file)
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
@@ -166,7 +166,7 @@ func (a App) prepare(ctx context.Context, file string) (*config.Config, tailnet.
 }
 
 // build reads the current state and returns the plan it leads to.
-func build(ctx context.Context, api tailnet.API, cfg *config.Config) (plan.Plan, error) {
+func build(ctx context.Context, api *tsapi.Client, cfg *config.Config) (plan.Plan, error) {
 	state, err := plan.Read(ctx, api, cfg)
 	if err != nil {
 		return plan.Plan{}, err

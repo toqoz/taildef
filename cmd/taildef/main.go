@@ -7,7 +7,6 @@ import (
 	"syscall"
 
 	"github.com/toqoz/taildef/internal/cli"
-	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
@@ -30,7 +29,7 @@ func main() {
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
-		NewAPI: func(name string) (tailnet.API, error) {
+		NewAPI: func(name string) (*tsapi.Client, error) {
 			return tsapi.New(tsapi.Options{
 				Tailnet:           name,
 				BaseURL:           os.Getenv("TAILSCALE_BASE_URL"),

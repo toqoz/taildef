@@ -15,6 +15,7 @@ import (
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/plan"
 	"github.com/toqoz/taildef/internal/tailnet"
+	"github.com/toqoz/taildef/internal/tsapi"
 )
 
 var allSections = []string{"policy", "settings", "dns", "contacts", "services"}
@@ -110,7 +111,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 // Everything is read before anything is written. A section that cannot be
 // read fails the import: writing a partial or zero-filled section would later
 // be applied as if it were the intended state.
-func readAll(ctx context.Context, api tailnet.API, name string, want func(string) bool) (config.Config, *tailnet.Policy, []string, error) {
+func readAll(ctx context.Context, api *tsapi.Client, name string, want func(string) bool) (config.Config, *tailnet.Policy, []string, error) {
 	cfg := config.Config{Version: config.Version, Tailnet: name}
 	var policy *tailnet.Policy
 	// Keys the API did not return are left out of the file, which makes

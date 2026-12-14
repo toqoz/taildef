@@ -15,7 +15,6 @@ import (
 
 	"github.com/toqoz/taildef/internal/cli"
 	"github.com/toqoz/taildef/internal/faketailscale"
-	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
@@ -44,7 +43,7 @@ func (e *env) run(stdin string, args ...string) (int, string) {
 		Stdin:  strings.NewReader(stdin),
 		Stdout: &out,
 		Stderr: &out,
-		NewAPI: func(name string) (tailnet.API, error) {
+		NewAPI: func(name string) (*tsapi.Client, error) {
 			return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 		},
 	}
@@ -216,7 +215,7 @@ func TestApplyStopsWhenTheTailnetChangesDuringConfirmation(t *testing.T) {
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitError {
@@ -244,7 +243,7 @@ func TestApplyIgnoresReorderedServiceSetsDuringConfirmation(t *testing.T) {
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitOK {
@@ -267,7 +266,7 @@ func TestApplyIgnoresAnUnmanagedSplitDNSDomainChangedDuringConfirmation(t *testi
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitOK {
@@ -286,7 +285,7 @@ func TestFailedConfirmationReadAppliesNothing(t *testing.T) {
 		return copy(p, "yes"), errors.New("input broke")
 	})
 	var out bytes.Buffer
-	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitError {
@@ -538,7 +537,7 @@ func TestCancellingAtThePromptAppliesNothing(t *testing.T) {
 	defer hold.Close()
 	var out syncBuffer
 	out.onPrompt = cancel
-	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(ctx, []string{"apply", "-f", e.config()}); code != cli.ExitError {
@@ -595,7 +594,7 @@ func TestApplyStopsWhenThePlanCannotBeShown(t *testing.T) {
 	e.importAll()
 	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
 	var errOut bytes.Buffer
-	app := cli.App{Stdin: strings.NewReader("yes\n"), Stdout: failingWriter{}, Stderr: &errOut, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: strings.NewReader("yes\n"), Stdout: failingWriter{}, Stderr: &errOut, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	for _, args := range [][]string{{"apply", "-f", e.config()}, {"apply", "-f", e.config(), "--yes"}, {"plan", "-f", e.config()}} {
@@ -629,7 +628,7 @@ func TestApplyReportSurvivesAFailingStdout(t *testing.T) {
 
 	// Stdout takes the plan and then breaks.
 	var errOut bytes.Buffer
-	app := cli.App{Stdin: strings.NewReader(""), Stdout: &breakingWriter{}, Stderr: &errOut, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: strings.NewReader(""), Stdout: &breakingWriter{}, Stderr: &errOut, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(context.Background(), []string{"apply", "-f", e.config(), "--yes"}); code != cli.ExitError {
@@ -661,7 +660,7 @@ func TestServiceEditedDuringConfirmationIsNotDeleted(t *testing.T) {
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (*tsapi.Client, error) {
 		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
 	}}
 	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitError {

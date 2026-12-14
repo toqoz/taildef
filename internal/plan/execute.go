@@ -7,11 +7,12 @@ import (
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
+	"github.com/toqoz/taildef/internal/tsapi"
 )
 
 // Read fetches the current state of the sections cfg manages, and nothing
 // else, so that credentials only need access to those sections.
-func Read(ctx context.Context, api tailnet.API, cfg *config.Config) (State, error) {
+func Read(ctx context.Context, api *tsapi.Client, cfg *config.Config) (State, error) {
 	var s State
 	if cfg.Policy != nil {
 		v, err := api.Policy(ctx)
@@ -66,7 +67,7 @@ func sorted(list []string) []string {
 }
 
 // ReadDNS fetches the DNS settings that are set in want.
-func ReadDNS(ctx context.Context, api tailnet.API, want tailnet.DNS) (tailnet.DNS, error) {
+func ReadDNS(ctx context.Context, api *tsapi.Client, want tailnet.DNS) (tailnet.DNS, error) {
 	var d tailnet.DNS
 	if want.MagicDNS != nil {
 		v, err := api.MagicDNS(ctx)
@@ -121,7 +122,7 @@ type Result struct {
 // Execute runs the operations in order and stops at the first failure. It
 // never retries: a failed write is reported, and the next run recomputes
 // what is left from the state the server actually has.
-func Execute(ctx context.Context, api tailnet.API, ops []Op) []Result {
+func Execute(ctx context.Context, api *tsapi.Client, ops []Op) []Result {
 	results := make([]Result, len(ops))
 	for i, op := range ops {
 		results[i] = Result{Op: op}
@@ -136,7 +137,7 @@ func Execute(ctx context.Context, api tailnet.API, ops []Op) []Result {
 	return results
 }
 
-func execute(ctx context.Context, api tailnet.API, op Op) error {
+func execute(ctx context.Context, api *tsapi.Client, op Op) error {
 	switch op := op.(type) {
 	case PolicyUpdate:
 		return api.SetPolicy(ctx, op.New, op.ETag)
