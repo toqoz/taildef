@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,17 @@ services: {}
 	}
 	if cfg.DNS.SplitDNS == nil || cfg.Services == nil {
 		t.Errorf("explicit {} must be set")
+	}
+}
+
+func TestParseReadsUnquotedScalarsAsTheTextWritten(t *testing.T) {
+	cfg, err := Parse([]byte("version: 1\ntailnet: example.com\nservices:\n  svc:web:\n    comment: 3.10\n    ports: [tcp:443, 15, true]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := (*cfg.Services)["svc:web"]
+	if *spec.Comment != "3.10" || !slices.Equal(*spec.Ports, []string{"tcp:443", "15", "true"}) {
+		t.Errorf("comment = %q, ports = %q", *spec.Comment, *spec.Ports)
 	}
 }
 

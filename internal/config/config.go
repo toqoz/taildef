@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -91,6 +92,9 @@ func Parse(data []byte) (*Config, error) {
 	if err := checkNodes(&root); err != nil {
 		return nil, err
 	}
+	if err := checkWholeNumbers(&root, reflect.TypeFor[Config]()); err != nil {
+		return nil, err
+	}
 
 	var cfg Config
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -109,7 +113,7 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// checkNodes rejects aliases, nulls, fractions, and mapping keys that are not distinct
+// checkNodes rejects aliases, nulls, and mapping keys that are not distinct
 // plain strings. An explicit null is ambiguous between "unmanaged" and
 // "empty". A key with another type, such as !!binary, can decode to the same
 // string as its neighbor and silently replace it.
@@ -117,9 +121,6 @@ func checkNodes(n *yaml.Node) error {
 	switch {
 	case n.Kind == yaml.AliasNode:
 		return fmt.Errorf("line %d: aliases are not supported", n.Line)
-	case n.Kind == yaml.ScalarNode && n.Tag == "!!float":
-		// No key takes a fraction, and decoding would cut it off silently.
-		return fmt.Errorf("line %d: %s is not a whole number; quote it if it is text", n.Line, n.Value)
 	case n.Kind == yaml.ScalarNode && n.Tag == "!!null":
 		return fmt.Errorf("line %d: null is not allowed; omit the key to leave it unmanaged", n.Line)
 	case n.Kind == yaml.MappingNode:
@@ -138,6 +139,46 @@ func checkNodes(n *yaml.Node) error {
 	for _, c := range n.Content {
 		if err := checkNodes(c); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkWholeNumbers rejects a number with a fraction where t holds a whole
+// number: decoding would cut the fraction off without an error. A text field
+// needs no such check, because it receives a scalar exactly as written.
+func checkWholeNumbers(n *yaml.Node, t reflect.Type) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case n.Kind == yaml.DocumentNode && len(n.Content) == 1:
+		return checkWholeNumbers(n.Content[0], t)
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!float" && t.Kind() == reflect.Int:
+		return fmt.Errorf("line %d: %s is not a whole number", n.Line, n.Value)
+	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Struct:
+		fields := map[string]reflect.Type{}
+		for i := range t.NumField() {
+			name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ",")
+			fields[name] = t.Field(i).Type
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			field, ok := fields[n.Content[i].Value]
+			if !ok {
+				continue
+			}
+			if err := checkWholeNumbers(n.Content[i+1], field); err != nil {
+				return err
+			}
+		}
+	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Map, n.Kind == yaml.SequenceNode && t.Kind() == reflect.Slice:
+		for i, c := range n.Content {
+			if n.Kind == yaml.MappingNode && i%2 == 0 {
+				continue
+			}
+			if err := checkWholeNumbers(c, t.Elem()); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

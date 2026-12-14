@@ -129,7 +129,7 @@ A configuration file needs `version`, `tailnet`, and at least one section. `vers
 
 A `settings`, `dns`, or `contacts` section that has no keys does not count as a section. `prune` is optional.
 
-The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, `null` values, and numbers with a fraction.
+The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, and `null` values. It also rejects a fraction where a key takes a whole number, such as `devicesKeyDurationDays: 90.5`. Where a key takes text, taildef reads an unquoted number or `true` as the text you wrote, so `comment: 3.10` is the text `3.10`.
 
 ### Omitted keys are not managed
 
