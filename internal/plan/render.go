@@ -34,7 +34,7 @@ func RenderOp(w io.Writer, op Op) {
 	switch op := op.(type) {
 	case PolicyUpdate:
 		fmt.Fprintf(w, "~ %s\n", op.Target())
-		for _, l := range unifiedDiff(op.Old, op.New, 3) {
+		for _, l := range unifiedDiff(formatPolicy(op.Old), formatPolicy(op.New), 3) {
 			line("%s", l)
 		}
 	case SettingsUpdate:

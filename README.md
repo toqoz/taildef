@@ -137,7 +137,7 @@ The server can change one value when taildef writes another. For example, a chan
 
 `policy` is the path of the policy file. taildef resolves a relative path against the directory of the configuration file.
 
-taildef manages the whole policy file and sends it as written, comments included. It compares the file byte for byte, so a change to formatting or to a comment is a change.
+taildef manages the whole policy file and sends it as written, comments included. Tailscale stores the file in the standard HuJSON format, so taildef compares both sides in that format. A change to whitespace or to a trailing comma is not a change. A change to a comment is a change. The plan shows the diff in the standard format.
 
 Before taildef writes a changed policy file, the API validates the file and runs its `tests` and `sshTests`. If validation fails, taildef applies nothing, including changes to other sections.
 

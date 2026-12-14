@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/tailscale/hujson"
+
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
 )
@@ -101,10 +103,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.Policy == nil {
 			return Plan{}, fmt.Errorf("policy: current state was not read")
 		}
-		// The file is compared byte for byte. The API stores a policy
-		// file exactly as it was sent, so there is nothing to normalize,
-		// and no rule about which differences count that could be wrong.
-		if cfg.PolicyHuJSON != state.Policy.HuJSON {
+		if formatPolicy(cfg.PolicyHuJSON) != formatPolicy(state.Policy.HuJSON) {
 			p.Ops = append(p.Ops, PolicyUpdate{Old: state.Policy.HuJSON, New: cfg.PolicyHuJSON, ETag: state.Policy.ETag})
 		}
 	}
@@ -158,6 +157,23 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 	}
 
 	return p, nil
+}
+
+// formatPolicy returns a policy file in the standard HuJSON format, or the
+// input itself when it cannot be parsed.
+//
+// The API does not store a policy file as it was sent: it stores the
+// standard format of it, which changes whitespace and trailing commas and
+// keeps comments. Comparing the bytes of the local file would therefore
+// report a change forever for any file that is not already in that format.
+// Both sides are compared in the format the server stores.
+func formatPolicy(s string) string {
+	v, err := hujson.Parse([]byte(s))
+	if err != nil {
+		return s
+	}
+	v.Format()
+	return string(v.Pack())
 }
 
 func diffSettings(want, have tailnet.Settings) (SettingsUpdate, error) {

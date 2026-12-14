@@ -649,3 +649,22 @@ func TestImportWritesEmptyServiceFieldsExplicitly(t *testing.T) {
 	wantContains(t, string(data), "svc:bare:\n    ports: []\n    tags: []\n    comment: \"\"\n")
 	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
 }
+
+func TestPolicyIsComparedAsTheServerStoresIt(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	// Written without the standard formatting, and with one real change.
+	e.edit("policy.hujson", `{"src": ["*"], "dst": ["*"], "ip": ["*"]},`, "{\"src\":[\"*\"],\n\n\"dst\":   [\"*\"], \"ip\": [\"tcp:443\"]}")
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, `"ip":  ["tcp:443"],`)
+
+	// The server reformats what it stores. That must not leave a diff.
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+
+	// A comment is content, formatting is not.
+	e.edit("policy.hujson", "\"dst\":   [", "\"dst\": [")
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+	e.edit("policy.hujson", "\"dst\": [", "/* why */ \"dst\": [")
+	e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+}

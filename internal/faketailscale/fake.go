@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/tailscale/hujson"
 )
 
 // Service mirrors the JSON shape of a Tailscale Service.
@@ -181,7 +183,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusPreconditionFailed, "precondition failed, invalid old hash")
 			return
 		}
-		s.Policy = string(body)
+		// Like the real API, store the standard format of what was sent,
+		// not the bytes themselves.
+		stored, err := hujson.Parse(body)
+		if err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		stored.Format()
+		s.Policy = string(stored.Pack())
 		s.policyRev++
 		w.Header().Set("ETag", `"`+s.ETag()+`"`)
 		io.WriteString(w, s.Policy)
