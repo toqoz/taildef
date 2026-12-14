@@ -116,7 +116,7 @@ Unknown keys, duplicate keys and explicit `null` values are errors. The file mus
 
 ### Policy
 
-`policy` is the path of the policy file, relative to the configuration file. The whole file is managed and is sent as written, comments included. Whitespace between tokens and trailing commas are ignored when comparing; comments are not.
+`policy` is the path of the policy file, relative to the configuration file. The whole file is managed and is sent as written, comments included. It is compared byte for byte, so a change in formatting or in a comment is a change like any other.
 
 Before a changed policy is written, the API validates it and runs its `tests` and `sshTests`. If validation fails, nothing is applied, including changes to other sections.
 

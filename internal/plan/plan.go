@@ -3,14 +3,11 @@
 package plan
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"sort"
-
-	"github.com/tailscale/hujson"
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -102,7 +99,10 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.Policy == nil {
 			return Plan{}, fmt.Errorf("policy: current state was not read")
 		}
-		if !policyEqual(cfg.PolicyHuJSON, state.Policy.HuJSON) {
+		// The file is compared byte for byte. The API stores a policy
+		// file exactly as it was sent, so there is nothing to normalize,
+		// and no rule about which differences count that could be wrong.
+		if cfg.PolicyHuJSON != state.Policy.HuJSON {
 			p.Ops = append(p.Ops, PolicyUpdate{Old: state.Policy.HuJSON, New: cfg.PolicyHuJSON, ETag: state.Policy.ETag})
 		}
 	}
@@ -156,74 +156,6 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 	}
 
 	return p, nil
-}
-
-// policyEqual ignores whitespace between tokens and trailing commas, so
-// that reformatting on either side does not produce a permanent diff.
-// Comments are compared.
-func policyEqual(a, b string) bool {
-	return canonicalPolicy(a) == canonicalPolicy(b)
-}
-
-// canonicalPolicy returns the policy with every piece of whitespace between
-// tokens removed, or the input itself when it cannot be parsed.
-func canonicalPolicy(s string) string {
-	v, err := hujson.Parse([]byte(s))
-	if err != nil {
-		return s
-	}
-	stripWhitespace(&v)
-	return string(v.Pack())
-}
-
-func stripWhitespace(v *hujson.Value) {
-	v.BeforeExtra = commentsOnly(v.BeforeExtra)
-	v.AfterExtra = commentsOnly(v.AfterExtra)
-	switch c := v.Value.(type) {
-	case *hujson.Object:
-		for i := range c.Members {
-			stripWhitespace(&c.Members[i].Name)
-			stripWhitespace(&c.Members[i].Value)
-		}
-		c.AfterExtra = commentsOnly(c.AfterExtra)
-	case *hujson.Array:
-		for i := range c.Elements {
-			stripWhitespace(&c.Elements[i])
-		}
-		c.AfterExtra = commentsOnly(c.AfterExtra)
-	}
-}
-
-// commentsOnly returns the comments of the whitespace and comments between
-// two tokens, or nil when there are none.
-func commentsOnly(extra hujson.Extra) hujson.Extra {
-	var out hujson.Extra
-	for len(extra) > 0 {
-		switch {
-		case bytes.HasPrefix(extra, []byte("//")):
-			line, rest, _ := bytes.Cut(extra, []byte("\n"))
-			out = append(append(out, bytes.TrimRight(line, " \t\r")...), '\n')
-			extra = rest
-		case bytes.HasPrefix(extra, []byte("/*")):
-			end := bytes.Index(extra, []byte("*/")) + 2
-			out = append(out, extra[:end]...)
-			extra = extra[end:]
-		default:
-			extra = extra[1:]
-		}
-	}
-	return out
-}
-
-// formatPolicy returns the policy in standard formatting for display, or
-// the input itself when it cannot be parsed.
-func formatPolicy(s string) string {
-	v, err := hujson.Parse([]byte(s))
-	if err != nil {
-		return s
-	}
-	v.Format()
-	return string(v.Pack())
 }
 
 func diffSettings(want, have tailnet.Settings) (SettingsUpdate, error) {

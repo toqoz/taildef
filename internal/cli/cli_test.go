@@ -235,25 +235,15 @@ func TestPolicyChange(t *testing.T) {
 
 	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
 	wantContains(t, out, "~ policy", "- \t\t// Everyone can reach everything.", "+ \t\t// Everyone can reach everything, for now.")
+	if n := strings.Count(out, "\n    -"); n != 1 {
+		t.Errorf("the diff removes %d lines, want only the changed one:\n%s", n, out)
+	}
 
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites("POST /acl")
 	if !strings.Contains(e.server.Policy, "for now") {
 		t.Errorf("policy was not stored with its comments:\n%s", e.server.Policy)
 	}
-}
-
-func TestPolicyWhitespaceIsNotADiff(t *testing.T) {
-	e := newEnv(t)
-	e.importAll()
-	// Spaces, line breaks that change how the file would be formatted, and
-	// a trailing comma.
-	e.edit("policy.hujson", `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, "{\n\"src\":   [\"*\"],\n\n\"dst\": [\"*\",],\n \"ip\": [\"*\"]}")
-	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
-
-	// A comment is content.
-	e.edit("policy.hujson", "\"dst\":", "/* why */ \"dst\":")
-	e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
 }
 
 func TestImportRejectsAnUnreadablePolicy(t *testing.T) {
