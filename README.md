@@ -43,10 +43,17 @@ Devices are the main reason for this rule. Devices join and leave a tailnet on t
 
 ## Install
 
-taildef requires Go 1.26 or later.
+Install with Go 1.26 or later.
 
 ```sh
 go install github.com/toqoz/taildef/cmd/taildef@latest
+```
+
+With Nix, run taildef from the flake or install it into a profile. Nix builds taildef itself, so you need no Go toolchain.
+
+```sh
+nix run github:toqoz/taildef -- version
+nix profile install github:toqoz/taildef
 ```
 
 ## Get started
