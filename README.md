@@ -36,10 +36,12 @@ taildef does not manage objects that the server identifies with an ID that the s
 - Devices, including their approval, tags, key expiry, routes, and names
 - Auth keys, OAuth clients, and API access tokens
 - Users and invites
-- Webhooks, log streaming, and posture integrations
+- Webhooks and posture integrations
 - The hosts that serve a service, and the address each host forwards the traffic to
 
-Devices are the main reason for this rule. Devices join and leave a tailnet on their own, outside any repository. A tool that tracks devices makes you edit the repository each time a device appears, only to record what already happened. Describe what devices may do in the policy file instead, with tags, groups, and auto approvers. A new device then needs no change to the configuration file.
+taildef also does not manage log streaming. A log streaming configuration has a natural key, but the API does not return its secrets, such as the token, so taildef cannot compare the configuration with the file.
+
+Devices are the main reason for the rule about IDs. Devices join and leave a tailnet on their own, outside any repository. A tool that tracks devices makes you edit the repository each time a device appears, only to record what already happened. Describe what devices may do in the policy file instead, with tags, groups, and auto approvers. A new device then needs no change to the configuration file.
 
 ## Install
 
