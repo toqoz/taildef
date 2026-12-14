@@ -2,7 +2,7 @@
 
 Declarative tailnet management without state files.
 
-> **Status: pre-release.** taildef has run against the real Tailscale API with an API access token only. OAuth clients and workload identity federation are untested against the real API. Use a test tailnet first, and read every plan before you apply it.
+> **Status: pre-release.** taildef has run against the real Tailscale API with an API access token and with OAuth clients. Workload identity federation is untested against the real API. Use a test tailnet first, and read every plan before you apply it.
 
 taildef keeps the tailnet-wide configuration of a [Tailscale](https://tailscale.com) network in Git. You write the desired state in a YAML file and a policy file. Tailscale holds the current state. `taildef plan` and `taildef apply` read the current state on every run and compare it with the files. taildef therefore needs no state file, no lock database, and no daemon.
 
@@ -83,7 +83,7 @@ go install github.com/toqoz/taildef/cmd/taildef@latest
 - To apply without a prompt, run `taildef apply --yes`. taildef has no other non-interactive mode.
 - Give write credentials only to the job that applies the default branch. Do not give credentials to code from an untrusted pull request.
 - Run one apply at a time for each tailnet. taildef has no lock.
-- Before you run `taildef plan` on pull requests, check two things. A plan that changes the policy file asks the API to validate the new policy file, so the credentials must allow validation. The plan also prints the policy diff and other tailnet values into the job log, and the job log of a public repository is public.
+- Before you run `taildef plan` on pull requests, note that the plan prints the policy diff and other tailnet values into the job log. The job log of a public repository is public. Read scopes are enough for a plan, including a plan that changes the policy file.
 
 ## Configuration file
 
@@ -211,7 +211,33 @@ Set the variables of exactly one method.
 | `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client |
 | `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_ID_TOKEN` | Workload identity federation, with an OIDC token from your CI provider |
 
-taildef requests only the sections that the configuration file manages. Within `dns`, it requests only the keys that the file manages. The credentials need access to those sections and to nothing else. taildef never requests devices.
+taildef requests only the sections that the configuration file manages. Within `dns`, it requests only the keys that the file manages. taildef never requests devices.
+
+### OAuth scopes
+
+An OAuth client needs the scopes of the keys that the configuration file manages. `taildef plan`, `taildef import`, and `taildef validate --remote` need the read scope. `taildef apply` needs the write scope, which includes the read scope.
+
+| Configuration key | Read scope | Write scope |
+|---|---|---|
+| `policy` | `policy_file:read` | `policy_file` |
+| `settings.aclsExternallyManagedOn`, `settings.aclsExternalLink` | `policy_file:read` | `policy_file` |
+| `settings.httpsEnabled` | `networking_settings:read` | `networking_settings` |
+| `settings.networkFlowLoggingOn` | `logs:network:read` | `logs:network` |
+| Every other key in `settings` | `feature_settings:read` | `feature_settings` |
+| `dns` | `dns:read` | `dns` |
+| `contacts` | `account_settings:read` | `account_settings` |
+| `services` | `services:read` | `services` |
+
+`all:read` and `all` cover every row.
+
+The scopes in this table come from runs against a real tailnet, with one exception. No run confirmed the write scope of `settings.networkFlowLoggingOn`, because the plan of the test tailnet does not include network flow logs. The Tailscale documentation states that `policy_file` can also need `devices:core:read` and `devices:posture_attributes`. The test tailnet did not need them.
+
+A missing scope shows in one of two ways:
+
+- The API answers a request for a whole section with `not found (404)`, for example `read dns.magicDNS: not found (404)`.
+- The API leaves a setting that the credentials cannot read out of its answer. `taildef plan` then fails with `current value is unknown` for that setting, and `taildef import` leaves the setting out and prints a note.
+
+### Other variables
 
 `TAILSCALE_BASE_URL` replaces the address of the API server. The tests use it.
 
