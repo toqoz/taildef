@@ -1,0 +1,298 @@
+// Package faketailscale is an in-memory stand-in for the parts of the
+// Tailscale HTTP API that taildef uses. It exists for tests.
+package faketailscale
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+)
+
+// Service mirrors the JSON shape of a Tailscale Service.
+type Service struct {
+	Name        string            `json:"name,omitempty"`
+	DisplayName string            `json:"displayName,omitempty"`
+	Addrs       []string          `json:"addrs,omitempty"`
+	Comment     string            `json:"comment,omitempty"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+	Ports       []string          `json:"ports,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
+}
+
+// Server is a fake API server for one tailnet. Its exported fields may be
+// set before use and inspected afterwards, but not while a request runs.
+type Server struct {
+	// Tailnet and APIKey are what a request must present.
+	Tailnet string
+	APIKey  string
+
+	Policy      string
+	Settings    map[string]any
+	MagicDNS    bool
+	Nameservers []string
+	SearchPaths []string
+	SplitDNS    map[string][]string
+	Contacts    map[string]string
+	Services    map[string]Service
+
+	// PolicyValidationError, when set, is returned by policy validation.
+	PolicyValidationError string
+	// Fail maps "METHOD /path/below/the/tailnet" to a status code to return
+	// instead of handling the request.
+	Fail map[string]int
+	// BeforeWrite, when set, runs before each write is handled. Tests use
+	// it to change the state in the middle of a run.
+	BeforeWrite func(method, path string)
+
+	// Writes lists the handled write requests as "METHOD /path body".
+	Writes []string
+
+	mu         sync.Mutex
+	policyRev  int
+	httpServer *httptest.Server
+}
+
+// New returns a server with a small, valid initial state.
+func New() *Server {
+	return &Server{
+		Tailnet: "example.com",
+		APIKey:  "tskey-api-test",
+		Policy:  "// Example policy.\n{\n\t\"tagOwners\": {\"tag:web\": [\"autogroup:admin\"]},\n\t\"grants\": [\n\t\t// Everyone can reach everything.\n\t\t{\"src\": [\"*\"], \"dst\": [\"*\"], \"ip\": [\"*\"]},\n\t],\n}\n",
+		Settings: map[string]any{
+			"aclsExternallyManagedOn":                false,
+			"aclsExternalLink":                       "",
+			"devicesApprovalOn":                      false,
+			"devicesAutoUpdatesOn":                   false,
+			"devicesKeyDurationDays":                 180,
+			"usersApprovalOn":                        true,
+			"usersRoleAllowedToJoinExternalTailnets": "admin",
+			"networkFlowLoggingOn":                   false,
+			"regionalRoutingOn":                      false,
+			"postureIdentityCollectionOn":            false,
+			"httpsEnabled":                           true,
+			"routeSelection":                         "",
+		},
+		MagicDNS:    true,
+		Nameservers: []string{"1.1.1.1"},
+		SearchPaths: []string{},
+		SplitDNS:    map[string][]string{"corp.example.com": {"10.0.0.53"}},
+		Contacts: map[string]string{
+			"account":  "ops@example.com",
+			"support":  "support@example.com",
+			"security": "security@example.com",
+		},
+		Services: map[string]Service{
+			"svc:web": {Name: "svc:web", Addrs: []string{"100.100.0.1", "fd7a::1"}, Ports: []string{"tcp:443"}, Tags: []string{"tag:web"}},
+		},
+	}
+}
+
+// Start serves the fake over HTTP and returns its base URL.
+func (s *Server) Start() string {
+	s.httpServer = httptest.NewServer(s)
+	return s.httpServer.URL
+}
+
+// Close stops the HTTP server.
+func (s *Server) Close() { s.httpServer.Close() }
+
+// ReplacePolicy stores a new policy version, as a concurrent editor would.
+// It may be called from BeforeWrite.
+func (s *Server) ReplacePolicy(policy string) {
+	s.Policy = policy
+	s.policyRev++
+}
+
+// ETag returns the ETag of the current policy version.
+func (s *Server) ETag() string { return fmt.Sprintf("rev-%d", s.policyRev) }
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if key, _, ok := r.BasicAuth(); !ok || key != s.APIKey {
+		fail(w, http.StatusUnauthorized, "API token invalid")
+		return
+	}
+	path, ok := strings.CutPrefix(r.URL.Path, "/api/v2/tailnet/"+s.Tailnet)
+	if !ok || !strings.HasPrefix(path, "/") {
+		fail(w, http.StatusNotFound, "tailnet not found")
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	isWrite := r.Method != http.MethodGet && path != "/acl/validate"
+	if isWrite && s.BeforeWrite != nil {
+		s.BeforeWrite(r.Method, path)
+	}
+	if status, ok := s.Fail[r.Method+" "+path]; ok {
+		fail(w, status, "injected failure")
+		return
+	}
+	if isWrite {
+		s.Writes = append(s.Writes, strings.TrimSpace(r.Method+" "+path+" "+string(body)))
+	}
+
+	decode := func(v any) bool {
+		if err := json.Unmarshal(body, v); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return false
+		}
+		return true
+	}
+
+	switch route := r.Method + " " + path; {
+	case route == "GET /acl":
+		w.Header().Set("ETag", `"`+s.ETag()+`"`)
+		w.Header().Set("Content-Type", "application/hujson")
+		io.WriteString(w, s.Policy)
+	case route == "POST /acl/validate":
+		if s.PolicyValidationError != "" {
+			reply(w, map[string]any{"message": s.PolicyValidationError})
+		}
+	case route == "POST /acl":
+		if match := r.Header.Get("If-Match"); match != "" && match != `"`+s.ETag()+`"` {
+			fail(w, http.StatusPreconditionFailed, "precondition failed, invalid old hash")
+			return
+		}
+		s.Policy = string(body)
+		s.policyRev++
+		w.Header().Set("ETag", `"`+s.ETag()+`"`)
+		io.WriteString(w, s.Policy)
+
+	case route == "GET /settings":
+		reply(w, s.Settings)
+	case route == "PATCH /settings":
+		var patch map[string]any
+		if !decode(&patch) {
+			return
+		}
+		for k, v := range patch {
+			if v != nil {
+				s.Settings[k] = v
+			}
+		}
+		reply(w, s.Settings)
+
+	case route == "GET /dns/preferences":
+		reply(w, map[string]any{"magicDNS": s.MagicDNS})
+	case route == "POST /dns/preferences":
+		var req struct {
+			MagicDNS bool `json:"magicDNS"`
+		}
+		if !decode(&req) {
+			return
+		}
+		s.MagicDNS = req.MagicDNS
+		reply(w, req)
+	case route == "GET /dns/nameservers":
+		reply(w, map[string]any{"dns": s.Nameservers})
+	case route == "POST /dns/nameservers":
+		var req struct {
+			DNS []string `json:"dns"`
+		}
+		if !decode(&req) {
+			return
+		}
+		s.Nameservers = req.DNS
+		reply(w, req)
+	case route == "GET /dns/searchpaths":
+		reply(w, map[string]any{"searchPaths": s.SearchPaths})
+	case route == "POST /dns/searchpaths":
+		var req struct {
+			SearchPaths []string `json:"searchPaths"`
+		}
+		if !decode(&req) {
+			return
+		}
+		s.SearchPaths = req.SearchPaths
+		reply(w, req)
+	case route == "GET /dns/split-dns":
+		reply(w, s.SplitDNS)
+	case route == "PATCH /dns/split-dns":
+		var patch map[string][]string
+		if !decode(&patch) {
+			return
+		}
+		for domain, servers := range patch {
+			if servers == nil {
+				delete(s.SplitDNS, domain)
+			} else {
+				s.SplitDNS[domain] = servers
+			}
+		}
+		reply(w, s.SplitDNS)
+
+	case route == "GET /contacts":
+		out := map[string]any{}
+		for kind, email := range s.Contacts {
+			out[kind] = map[string]any{"email": email, "needsVerification": false}
+		}
+		reply(w, out)
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/contacts/"):
+		kind := strings.TrimPrefix(path, "/contacts/")
+		var req struct {
+			Email string `json:"email"`
+		}
+		if !decode(&req) {
+			return
+		}
+		if _, ok := s.Contacts[kind]; !ok {
+			fail(w, http.StatusNotFound, "unknown contact type")
+			return
+		}
+		s.Contacts[kind] = req.Email
+
+	case route == "GET /vip-services":
+		list := []Service{}
+		for _, svc := range s.Services {
+			list = append(list, svc)
+		}
+		reply(w, map[string]any{"vipServices": list})
+	case strings.HasPrefix(path, "/vip-services/"):
+		name := strings.TrimPrefix(path, "/vip-services/")
+		switch r.Method {
+		case http.MethodPut:
+			var svc Service
+			if !decode(&svc) {
+				return
+			}
+			svc.Name = name
+			if len(svc.Addrs) == 0 {
+				svc.Addrs = []string{"100.100.0.99"}
+			}
+			s.Services[name] = svc
+			reply(w, svc)
+		case http.MethodDelete:
+			if _, ok := s.Services[name]; !ok {
+				fail(w, http.StatusNotFound, "service not found")
+				return
+			}
+			delete(s.Services, name)
+		default:
+			fail(w, http.StatusMethodNotAllowed, "method not allowed")
+		}
+
+	default:
+		fail(w, http.StatusNotFound, "no such endpoint: "+route)
+	}
+}
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]any{"message": message})
+}

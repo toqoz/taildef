@@ -1,0 +1,371 @@
+package cli_test
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/toqoz/taildef/internal/cli"
+	"github.com/toqoz/taildef/internal/faketailscale"
+	"github.com/toqoz/taildef/internal/tailnet"
+	"github.com/toqoz/taildef/internal/tsapi"
+)
+
+// env is a fake tailnet with a configuration directory imported from it.
+type env struct {
+	t      *testing.T
+	server *faketailscale.Server
+	url    string
+	dir    string
+	apiKey string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	server := faketailscale.New()
+	e := &env{t: t, server: server, url: server.Start(), dir: t.TempDir(), apiKey: server.APIKey}
+	t.Cleanup(server.Close)
+	return e
+}
+
+// run executes one command and returns its exit code and combined output.
+func (e *env) run(stdin string, args ...string) (int, string) {
+	e.t.Helper()
+	var out bytes.Buffer
+	app := cli.App{
+		Stdin:  strings.NewReader(stdin),
+		Stdout: &out,
+		Stderr: &out,
+		NewAPI: func(name string) (tailnet.API, error) {
+			return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+		},
+	}
+	code := app.Run(context.Background(), args)
+	return code, out.String()
+}
+
+func (e *env) config() string { return filepath.Join(e.dir, "tailnet.yaml") }
+
+func (e *env) importAll() {
+	e.t.Helper()
+	if code, out := e.run("", "import", "--tailnet", e.server.Tailnet, "--out", e.dir); code != cli.ExitOK {
+		e.t.Fatalf("import: exit %d\n%s", code, out)
+	}
+}
+
+// edit replaces old with new in a file of the configuration directory.
+func (e *env) edit(name, old, new string) {
+	e.t.Helper()
+	path := filepath.Join(e.dir, name)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if !strings.Contains(string(data), old) {
+		e.t.Fatalf("%s does not contain %q:\n%s", name, old, data)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) wantExit(want int, stdin string, args ...string) string {
+	e.t.Helper()
+	code, out := e.run(stdin, args...)
+	if code != want {
+		e.t.Fatalf("taildef %s: exit %d, want %d\n%s", strings.Join(args, " "), code, want, out)
+	}
+	return out
+}
+
+func (e *env) wantWrites(want ...string) {
+	e.t.Helper()
+	got := e.server.Writes
+	if len(got) != len(want) {
+		e.t.Fatalf("writes = %q, want %q", got, want)
+	}
+	for i := range want {
+		if !strings.HasPrefix(got[i], want[i]) {
+			e.t.Fatalf("writes[%d] = %q, want prefix %q", i, got[i], want[i])
+		}
+	}
+}
+
+func wantContains(t *testing.T, out string, subs ...string) {
+	t.Helper()
+	for _, sub := range subs {
+		if !strings.Contains(out, sub) {
+			t.Errorf("output does not contain %q:\n%s", sub, out)
+		}
+	}
+}
+
+func TestImportThenPlanIsEmpty(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+
+	policy, err := os.ReadFile(filepath.Join(e.dir, "policy.hujson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(policy) != e.server.Policy {
+		t.Errorf("imported policy differs from the stored one, comments included:\n%s", policy)
+	}
+
+	out := e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+	wantContains(t, out, "Tailnet: example.com", "No changes")
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config())
+	e.wantExit(cli.ExitOK, "", "validate", "-f", e.config(), "--remote")
+	e.wantWrites()
+}
+
+func TestImportRefusesToOverwrite(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+	wantContains(t, out, "already exists")
+	e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--force")
+}
+
+func TestImportFailsWhenASectionCannotBeRead(t *testing.T) {
+	e := newEnv(t)
+	e.server.Fail = map[string]int{"GET /contacts": http.StatusForbidden}
+	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+	wantContains(t, out, "read contacts")
+	if _, err := os.Stat(e.config()); !os.IsNotExist(err) {
+		t.Errorf("a configuration was written despite the failed read")
+	}
+
+	// The remaining sections can still be imported by leaving it out.
+	e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "policy,settings,dns,services")
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+}
+
+func TestApplySendsOnlyTheChangeAndIsIdempotent(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, "~ settings", "httpsEnabled: true -> false", "1 change(s)")
+	e.wantWrites()
+
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites(`PATCH /settings {"aclsExternallyManagedOn":null,"aclsExternalLink":null,"httpsEnabled":false}`)
+	if e.server.Settings["httpsEnabled"] != false {
+		t.Errorf("httpsEnabled was not updated")
+	}
+
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites("PATCH /settings")
+}
+
+func TestApplyRequiresConfirmation(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+
+	out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config())
+	wantContains(t, out, "no confirmation given")
+	out = e.wantExit(cli.ExitError, "y\n", "apply", "-f", e.config())
+	wantContains(t, out, "apply cancelled")
+	e.wantWrites()
+
+	out = e.wantExit(cli.ExitOK, "yes\n", "apply", "-f", e.config())
+	wantContains(t, out, "applied  dns.magicDNS")
+	e.wantWrites("POST /dns/preferences")
+}
+
+func TestApplyStopsWhenTheTailnetChangesDuringConfirmation(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+
+	// Someone changes a managed value while the prompt is open.
+	stdin := readerFunc(func(p []byte) (int, error) {
+		e.server.Nameservers = []string{"9.9.9.9"}
+		return copy(p, "yes\n"), nil
+	})
+	var out bytes.Buffer
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitError {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitError, out.String())
+	}
+	wantContains(t, out.String(), "changed since the plan was shown")
+	e.wantWrites()
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestPolicyChange(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("policy.hujson", "// Everyone can reach everything.", "// Everyone can reach everything, for now.")
+
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, "~ policy", "- \t\t// Everyone can reach everything.", "+ \t\t// Everyone can reach everything, for now.")
+
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites("POST /acl")
+	if !strings.Contains(e.server.Policy, "for now") {
+		t.Errorf("policy was not stored with its comments:\n%s", e.server.Policy)
+	}
+}
+
+func TestPolicyWhitespaceIsNotADiff(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("policy.hujson", `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, `{"src": ["*"],   "dst": ["*"], "ip": ["*"]}`)
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+}
+
+func TestFailedPolicyTestsBlockEveryChange(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("policy.hujson", "Example policy", "Changed policy")
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.server.PolicyValidationError = "test(s) failed"
+
+	for _, args := range [][]string{{"plan", "-f", e.config()}, {"apply", "-f", e.config(), "--yes"}} {
+		out := e.wantExit(cli.ExitError, "", args...)
+		wantContains(t, out, "policy validation failed", "test(s) failed")
+	}
+	e.wantWrites()
+}
+
+func TestPolicyConflictIsNotOverwritten(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("policy.hujson", "Example policy", "Changed policy")
+	e.server.BeforeWrite = func(method, path string) {
+		if path == "/acl" {
+			// A concurrent editor wins the race.
+			e.server.ReplacePolicy("{}")
+		}
+	}
+	out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config(), "--yes")
+	wantContains(t, out, "FAILED   policy", "modified concurrently")
+	if e.server.Policy != "{}" {
+		t.Errorf("the concurrent policy change was overwritten")
+	}
+}
+
+func TestPartialFailureCanBeResumed(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	e.edit("tailnet.yaml", "account: ops@example.com", "account: new@example.com")
+	e.server.Fail = map[string]int{"POST /dns/preferences": http.StatusForbidden}
+
+	out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config(), "--yes")
+	wantContains(t, out, "applied  settings", "FAILED   dns.magicDNS", "skipped  contacts.account")
+	e.wantWrites("PATCH /settings")
+
+	// Once the cause is fixed, the next run applies only what is left.
+	e.server.Fail = nil
+	e.server.Writes = nil
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites("POST /dns/preferences", "PATCH /contacts/account")
+}
+
+func TestDNSListsAndSplitDNS(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "- 1.1.1.1", "- 8.8.8.8\n    - 1.1.1.1")
+	e.edit("tailnet.yaml", "searchPaths: []", "searchPaths:\n    - b.example.com\n    - a.example.com")
+	e.edit("tailnet.yaml", "corp.example.com:\n      - 10.0.0.53", "lab.example.com:\n      - 10.0.1.53")
+
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out,
+		`["1.1.1.1"] -> ["8.8.8.8","1.1.1.1"]`,
+		`[] -> ["b.example.com","a.example.com"]`,
+		`- corp.example.com: ["10.0.0.53"]`,
+		`+ lab.example.com: ["10.0.1.53"]`,
+	)
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites(
+		`POST /dns/nameservers {"dns":["8.8.8.8","1.1.1.1"]}`,
+		`POST /dns/searchpaths {"searchPaths":["b.example.com","a.example.com"]}`,
+		`PATCH /dns/split-dns {"corp.example.com":null,"lab.example.com":["10.0.1.53"]}`,
+	)
+}
+
+func TestOmittedKeysAreNotManaged(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\ndns:\n  magicDNS: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Everything outside dns.magicDNS drifts, and none of it is a diff.
+	e.server.Nameservers = []string{"9.9.9.9"}
+	e.server.SplitDNS["other.example.com"] = []string{"10.9.9.9"}
+	e.server.Settings["httpsEnabled"] = false
+	// Unmanaged sections are not even read.
+	e.server.Fail = map[string]int{"GET /settings": 403, "GET /contacts": 403, "GET /acl": 403, "GET /vip-services": 403}
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+}
+
+func TestServices(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+
+	// Creating a service marks it as owned.
+	e.edit("tailnet.yaml", "services:", "services:\n  svc:db:\n    ports:\n      - tcp:5432")
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, `+ services["svc:db"]`)
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites(`PUT /vip-services/svc:db {"name":"svc:db","annotations":{"taildef/managed":"true"},"ports":["tcp:5432"]}`)
+
+	// Updating keeps what taildef does not manage, such as the addresses.
+	e.server.Writes = nil
+	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites(`PUT /vip-services/svc:web {"name":"svc:web","addrs":["100.100.0.1","fd7a::1"],"annotations":{"taildef/managed":"true"},"ports":["tcp:443","tcp:80"],"tags":["tag:web"]}`)
+
+	// A service created elsewhere is reported and left alone.
+	e.server.Services["svc:other"] = faketailscale.Service{Name: "svc:other", Ports: []string{"tcp:22"}}
+	out = e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+	wantContains(t, out, `note: services["svc:other"] exists but is not declared`)
+
+	// Removing an owned service from the configuration deletes it.
+	e.server.Writes = nil
+	e.edit("tailnet.yaml", "  svc:db:\n    ports:\n      - tcp:5432\n", "")
+	out = e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, `- services["svc:db"]`)
+	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites("DELETE /vip-services/svc:db")
+	if _, ok := e.server.Services["svc:other"]; !ok {
+		t.Errorf("an unowned service was deleted")
+	}
+}
+
+func TestWrongTailnetOrCredentialsAreRejected(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "tailnet: example.com", "tailnet: other.example.com")
+	e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
+
+	e.edit("tailnet.yaml", "tailnet: other.example.com", "tailnet: example.com")
+	e.apiKey = "tskey-api-wrong"
+	e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
+	e.wantWrites()
+}
+
+func TestValidateIsOffline(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.server.Close()
+	out := e.wantExit(cli.ExitOK, "", "validate", "-f", e.config())
+	wantContains(t, out, "Configuration is valid")
+
+	e.edit("policy.hujson", "{", "{{")
+	e.wantExit(cli.ExitError, "", "validate", "-f", e.config())
+}
