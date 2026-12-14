@@ -351,7 +351,7 @@ func TestServices(t *testing.T) {
 	// Creating a service marks it as owned.
 	e.edit("tailnet.yaml", "services:", "services:\n  svc:db:\n    ports:\n      - tcp:5432")
 	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, `+ services["svc:db"]`)
+	wantContains(t, out, `+ services["svc:db"]`, `taildef/managed: (unset) -> "true"`)
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites(`PUT /vip-services/svc:db {"name":"svc:db","annotations":{"taildef/managed":"true"},"ports":["tcp:5432"]}`)
 

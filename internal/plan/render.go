@@ -73,6 +73,7 @@ func RenderOp(w io.Writer, op Op) {
 			line("ports: %s", list(op.New.Ports))
 			line("tags: %s", list(op.New.Tags))
 			line("comment: %s", quote(op.New.Comment))
+			renderOwnership(w, nil)
 			return
 		}
 		fmt.Fprintf(w, "~ %s\n", op.Target())
@@ -85,16 +86,28 @@ func RenderOp(w io.Writer, op Op) {
 		if op.Old.Comment != op.New.Comment {
 			line("comment: %s -> %s", quote(op.Old.Comment), quote(op.New.Comment))
 		}
-		// Taking ownership is a change of its own: from here on, removing
-		// the service from the configuration deletes it.
-		if !op.Old.Managed() {
-			line("%s: (unset) -> %s; taildef will delete this service when it is removed from the configuration", tailnet.ManagedAnnotation, quote(tailnet.ManagedAnnotationValue))
-		}
+		renderOwnership(w, op.Old.Annotations)
 	case ServiceDelete:
 		fmt.Fprintf(w, "- %s\n", op.Target())
 	default:
 		fmt.Fprintf(w, "? %s\n", op.Target())
 	}
+}
+
+// renderOwnership prints the ownership mark a service write adds, given the
+// annotations the service had. Taking ownership is a change of its own: from
+// then on, removing the service from the configuration deletes it.
+func renderOwnership(w io.Writer, old map[string]string) {
+	previous, had := old[tailnet.ManagedAnnotation]
+	if previous == tailnet.ManagedAnnotationValue {
+		return
+	}
+	from := "(unset)"
+	if had {
+		from = quote(previous)
+	}
+	fmt.Fprintf(w, "    %s: %s -> %s; taildef will delete this service when it is removed from the configuration\n",
+		tailnet.ManagedAnnotation, from, quote(tailnet.ManagedAnnotationValue))
 }
 
 func list(v []string) string {

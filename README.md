@@ -2,7 +2,7 @@
 
 Declarative tailnet management without state files.
 
-taildef keeps the tailnet-wide configuration of a [Tailscale](https://tailscale.com) network in Git. The desired state lives in a YAML file and a policy file. The current state lives in Tailscale. Every run compares the two directly, so there is no state file, no lock database, and no daemon.
+taildef keeps the tailnet-wide configuration of a [Tailscale](https://tailscale.com) network in Git. The desired state lives in a YAML file and a policy file. The current state lives in Tailscale. `plan` and `apply` compare the two directly on every run, so there is no state file, no lock database, and no daemon.
 
 ```console
 $ taildef plan
@@ -100,7 +100,7 @@ services:
 
 ### Omitted keys are not managed
 
-A key that is absent from the file is left alone: taildef never changes it and never compares it. A key that is present is managed, including explicit `false`, `[]` and `{}`.
+A key that is absent from the file is left alone: it is not part of the diff and taildef does not change it. A key that is present is managed, including explicit `false`, `[]` and `{}`.
 
 ```yaml
 dns:
@@ -110,13 +110,13 @@ dns:
 
 Lists and maps are managed as a whole. Declaring `splitDNS` removes the domains that are not listed in it.
 
-Settings can depend on each other on the server. Changing `nameservers`, for example, may change MagicDNS. `apply` reads the result back at the end: if a managed key ended up different it fails and the next run corrects it. A key you do not manage is not watched.
+Settings can depend on each other on the server. Changing `nameservers`, for example, may change MagicDNS. `apply` reads the result back at the end: if a managed key ended up different it fails, and the next `apply` plans the remaining difference. A key you do not manage is not watched.
 
 Unknown keys, duplicate keys, keys that are not plain strings, aliases and explicit `null` values are errors. The file must contain a single YAML document.
 
 ### Policy
 
-`policy` is the path of the policy file, relative to the configuration file. The whole file is managed and is sent as written, comments included. It is compared byte for byte, so a change in formatting or in a comment is a change like any other.
+`policy` is the path of the policy file. A relative path is resolved against the directory of the configuration file. The whole file is managed and is sent as written, comments included. It is compared byte for byte, so a change in formatting or in a comment is a change like any other.
 
 Before a changed policy is written, the API validates it and runs its `tests` and `sshTests`. If validation fails, nothing is applied, including changes to other sections.
 
@@ -128,14 +128,18 @@ Setting `aclsExternallyManagedOn: true` marks the policy file as externally mana
 
 ### Services
 
-A service is identified by its `svc:<name>`. taildef manages `ports`, `tags` and `comment`. The assigned addresses and other fields are preserved.
+A service is identified by its `svc:<name>`. taildef manages `ports`, `tags` and `comment`. The assigned addresses and other fields are preserved: an update writes the service back as it was read, with the managed fields replaced. If any part of a service changes while `apply` waits for confirmation, the apply stops instead of writing back a stale copy.
 
 Since nothing is stored between runs, ownership is recorded on the service itself. Every service taildef creates or updates gets the annotation `taildef/managed: "true"`.
 
+When the configuration has a `services` section:
+
 - A declared service that differs is created or updated, and marked. The plan shows when a service gets the mark.
-- A declared service that already matches is left untouched and unmarked.
+- A declared service that already matches is left untouched. It keeps the mark if it has one and is not given one if it has none.
 - An undeclared service with the mark is deleted.
 - An undeclared service without the mark is reported in the plan and left alone.
+
+Without a `services` section, services are neither changed nor reported. To delete the last owned service, keep the section as `services: {}`.
 
 `import` does not add the mark. A service that had no mark is therefore not deleted just because it was imported and later removed from the file. Delete it by hand once, or change it through taildef first.
 
@@ -148,7 +152,7 @@ Renaming is not supported: a new name is a new service.
 | `taildef import --tailnet NAME --out DIR` | Write the current state as `tailnet.yaml` and `policy.hujson`. Only writes new files: it fails if either file exists. Settings and contacts that the API does not return are left out. `--sections` limits what is imported. A section that cannot be read fails the import instead of being written as empty. |
 | `taildef validate [-f FILE]` | Check the configuration and the policy file syntax offline. `--remote` also validates the policy through the API. |
 | `taildef plan [-f FILE]` | Show the difference between the configuration and the tailnet. Changes nothing. |
-| `taildef apply [-f FILE]` | Show the plan, ask for confirmation, apply it, and read the result back. `--yes` skips the prompt. There is no implicit non-interactive mode. |
+| `taildef apply [-f FILE]` | Show the plan. If there are changes: ask for confirmation, apply them, and read the result back. `--yes` skips the prompt. There is no implicit non-interactive mode. |
 
 Exit codes:
 
