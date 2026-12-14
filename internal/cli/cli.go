@@ -346,7 +346,9 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		return ExitError, errors.New("--tailnet and --out are required")
 	}
 	sections := strings.Split(*sectionsFlag, ",")
-	for _, s := range sections {
+	for i, s := range sections {
+		s = strings.TrimSpace(s)
+		sections[i] = s
 		if !slices.Contains(allSections, s) {
 			return ExitError, fmt.Errorf("unknown section %q; valid sections are %s", s, strings.Join(allSections, ", "))
 		}
