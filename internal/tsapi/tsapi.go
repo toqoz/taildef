@@ -120,65 +120,13 @@ func (a *api) SetPolicy(ctx context.Context, hujson, etag string) error {
 const settingsPath = "settings"
 
 func (a *api) Settings(ctx context.Context) (tailnet.Settings, error) {
-	var raw map[string]json.RawMessage
-	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &raw); err != nil {
-		return tailnet.Settings{}, err
-	}
 	var s tailnet.Settings
-	err := errors.Join(
-		setting(raw, "aclsExternallyManagedOn", &s.ACLsExternallyManagedOn),
-		setting(raw, "aclsExternalLink", &s.ACLsExternalLink),
-		setting(raw, "devicesApprovalOn", &s.DevicesApprovalOn),
-		setting(raw, "devicesAutoUpdatesOn", &s.DevicesAutoUpdatesOn),
-		setting(raw, "devicesKeyDurationDays", &s.DevicesKeyDurationDays),
-		setting(raw, "usersApprovalOn", &s.UsersApprovalOn),
-		setting(raw, "usersRoleAllowedToJoinExternalTailnets", &s.UsersRoleAllowedToJoinExternalTailnets),
-		setting(raw, "networkFlowLoggingOn", &s.NetworkFlowLoggingOn),
-		setting(raw, "postureIdentityCollectionOn", &s.PostureIdentityCollectionOn),
-		setting(raw, "httpsEnabled", &s.HTTPSEnabled),
-		setting(raw, "routeSelection", &s.RouteSelection),
-	)
+	err := a.do(ctx, http.MethodGet, settingsPath, nil, &s)
 	return s, err
 }
 
-// setting decodes one key of the settings object, and leaves the field nil
-// when the key is absent or null.
-func setting[T any](raw map[string]json.RawMessage, key string, field **T) error {
-	value, ok := raw[key]
-	if !ok || string(value) == "null" {
-		return nil
-	}
-	var v T
-	if err := json.Unmarshal(value, &v); err != nil {
-		return fmt.Errorf("settings.%s: %w", key, err)
-	}
-	*field = &v
-	return nil
-}
-
-func (a *api) UpdateSettings(ctx context.Context, p tailnet.Settings) error {
-	patch := map[string]any{}
-	put(patch, "aclsExternallyManagedOn", p.ACLsExternallyManagedOn)
-	put(patch, "aclsExternalLink", p.ACLsExternalLink)
-	put(patch, "devicesApprovalOn", p.DevicesApprovalOn)
-	put(patch, "devicesAutoUpdatesOn", p.DevicesAutoUpdatesOn)
-	put(patch, "devicesKeyDurationDays", p.DevicesKeyDurationDays)
-	put(patch, "usersApprovalOn", p.UsersApprovalOn)
-	put(patch, "usersRoleAllowedToJoinExternalTailnets", p.UsersRoleAllowedToJoinExternalTailnets)
-	put(patch, "networkFlowLoggingOn", p.NetworkFlowLoggingOn)
-	put(patch, "postureIdentityCollectionOn", p.PostureIdentityCollectionOn)
-	put(patch, "httpsEnabled", p.HTTPSEnabled)
-	put(patch, "routeSelection", p.RouteSelection)
-	if len(patch) == 0 {
-		return nil
-	}
+func (a *api) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {
 	return a.do(ctx, http.MethodPatch, settingsPath, patch, nil)
-}
-
-func put[T any](patch map[string]any, key string, value *T) {
-	if value != nil {
-		patch[key] = *value
-	}
 }
 
 // do sends one JSON request below the tailnet, with the credentials the

@@ -40,19 +40,19 @@ var ErrPolicyConflict = errors.New("policy file was modified concurrently")
 
 // Settings holds tailnet settings. A nil field is unmanaged in a
 // configuration, unchanged in an update request, and absent from the
-// response when read from the API.
+// response when read from the API. The JSON form is the API's own.
 type Settings struct {
-	ACLsExternallyManagedOn                *bool   `yaml:"aclsExternallyManagedOn,omitempty"`
-	ACLsExternalLink                       *string `yaml:"aclsExternalLink,omitempty"`
-	DevicesApprovalOn                      *bool   `yaml:"devicesApprovalOn,omitempty"`
-	DevicesAutoUpdatesOn                   *bool   `yaml:"devicesAutoUpdatesOn,omitempty"`
-	DevicesKeyDurationDays                 *int    `yaml:"devicesKeyDurationDays,omitempty"`
-	UsersApprovalOn                        *bool   `yaml:"usersApprovalOn,omitempty"`
-	UsersRoleAllowedToJoinExternalTailnets *string `yaml:"usersRoleAllowedToJoinExternalTailnets,omitempty"`
-	NetworkFlowLoggingOn                   *bool   `yaml:"networkFlowLoggingOn,omitempty"`
-	PostureIdentityCollectionOn            *bool   `yaml:"postureIdentityCollectionOn,omitempty"`
-	HTTPSEnabled                           *bool   `yaml:"httpsEnabled,omitempty"`
-	RouteSelection                         *string `yaml:"routeSelection,omitempty"`
+	ACLsExternallyManagedOn                *bool   `yaml:"aclsExternallyManagedOn,omitempty" json:"aclsExternallyManagedOn,omitempty"`
+	ACLsExternalLink                       *string `yaml:"aclsExternalLink,omitempty" json:"aclsExternalLink,omitempty"`
+	DevicesApprovalOn                      *bool   `yaml:"devicesApprovalOn,omitempty" json:"devicesApprovalOn,omitempty"`
+	DevicesAutoUpdatesOn                   *bool   `yaml:"devicesAutoUpdatesOn,omitempty" json:"devicesAutoUpdatesOn,omitempty"`
+	DevicesKeyDurationDays                 *int    `yaml:"devicesKeyDurationDays,omitempty" json:"devicesKeyDurationDays,omitempty"`
+	UsersApprovalOn                        *bool   `yaml:"usersApprovalOn,omitempty" json:"usersApprovalOn,omitempty"`
+	UsersRoleAllowedToJoinExternalTailnets *string `yaml:"usersRoleAllowedToJoinExternalTailnets,omitempty" json:"usersRoleAllowedToJoinExternalTailnets,omitempty"`
+	NetworkFlowLoggingOn                   *bool   `yaml:"networkFlowLoggingOn,omitempty" json:"networkFlowLoggingOn,omitempty"`
+	PostureIdentityCollectionOn            *bool   `yaml:"postureIdentityCollectionOn,omitempty" json:"postureIdentityCollectionOn,omitempty"`
+	HTTPSEnabled                           *bool   `yaml:"httpsEnabled,omitempty" json:"httpsEnabled,omitempty"`
+	RouteSelection                         *string `yaml:"routeSelection,omitempty" json:"routeSelection,omitempty"`
 }
 
 // DNS holds tailnet DNS configuration. A nil field is unmanaged. A non-nil
