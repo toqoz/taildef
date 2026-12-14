@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/toqoz/taildef/internal/cli"
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -11,6 +12,11 @@ import (
 )
 
 func main() {
+	// A closed stdout must not kill the process between a write to the
+	// tailnet and the report of it. Ignored, the signal becomes an error
+	// from the write, which is handled.
+	signal.Ignore(syscall.SIGPIPE)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	// The first interrupt cancels the command. After it, the default
 	// behavior is restored, so that a second one ends the process even if
