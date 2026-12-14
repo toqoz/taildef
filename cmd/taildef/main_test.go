@@ -118,18 +118,26 @@ func exitCode(t *testing.T, cmd *exec.Cmd) int {
 	return -1
 }
 
-func TestInterruptAtThePrompt(t *testing.T) {
-	server, apply, stdin, _, _ := start(t)
-	defer stdin.Close() // held open: the prompt never gets an answer
+func TestSignalAtThePrompt(t *testing.T) {
+	// SIGTERM is what a CI runner sends to stop a job.
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			server, apply, stdin, _, stderr := start(t)
+			defer stdin.Close() // held open: the prompt never gets an answer
 
-	if err := apply.Process.Signal(syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	if code := exitCode(t, apply); code != 1 {
-		t.Errorf("exit code %d, want 1", code)
-	}
-	if len(server.Writes) != 0 {
-		t.Errorf("writes after an interrupted prompt: %q", server.Writes)
+			if err := apply.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			if code := exitCode(t, apply); code != 1 {
+				t.Errorf("exit code %d, want 1 (-1 means killed by the signal)", code)
+			}
+			if !strings.Contains(stderr.String(), "apply cancelled") {
+				t.Errorf("stderr does not say that the apply was cancelled:\n%s", stderr)
+			}
+			if len(server.Writes) != 0 {
+				t.Errorf("writes after a cancelled prompt: %q", server.Writes)
+			}
+		})
 	}
 }
 

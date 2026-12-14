@@ -16,8 +16,10 @@ func main() {
 	// from the write, which is handled.
 	signal.Ignore(syscall.SIGPIPE)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	// The first interrupt cancels the command. After it, the default
+	// SIGTERM is handled like an interrupt. A CI runner that stops the job
+	// sends it, and an apply that is cut off must still report what it wrote.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// The first signal cancels the command. After it, the default
 	// behavior is restored, so that a second one ends the process even if
 	// something does not honor the cancellation.
 	go func() {
