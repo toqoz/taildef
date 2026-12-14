@@ -29,7 +29,15 @@ func start(t *testing.T) (server *faketailscale.Server, apply *exec.Cmd, stdin i
 	server = faketailscale.New()
 	url := server.Start()
 	t.Cleanup(server.Close)
-	env := append(os.Environ(), "TAILSCALE_BASE_URL="+url, "TAILSCALE_API_KEY="+server.APIKey)
+	// Credentials of the developer's own environment are overridden with
+	// empty values, so that only the fake's API key is in effect.
+	env := append(os.Environ(),
+		"TAILSCALE_BASE_URL="+url,
+		"TAILSCALE_API_KEY="+server.APIKey,
+		"TAILSCALE_OAUTH_CLIENT_ID=",
+		"TAILSCALE_OAUTH_CLIENT_SECRET=",
+		"TAILSCALE_ID_TOKEN=",
+	)
 
 	dir := t.TempDir()
 	imp := exec.Command(bin, "import", "--tailnet", server.Tailnet, "--out", dir)
