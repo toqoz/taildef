@@ -100,7 +100,7 @@ services:
 
 ### Omitted keys are not managed
 
-A key that is absent from the file is left alone: taildef neither reads nor changes it. A key that is present is managed, including explicit `false`, `[]` and `{}`.
+A key that is absent from the file is left alone: taildef never changes it and never compares it. A key that is present is managed, including explicit `false`, `[]` and `{}`.
 
 ```yaml
 dns:
