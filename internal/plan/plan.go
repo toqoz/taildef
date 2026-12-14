@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strconv"
 
 	"github.com/tailscale/hujson"
@@ -320,8 +319,8 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, p
 
 func sameSet(a, b []string) bool {
 	a, b = slices.Clone(a), slices.Clone(b)
-	sort.Strings(a)
-	sort.Strings(b)
+	slices.Sort(a)
+	slices.Sort(b)
 	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }
 
