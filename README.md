@@ -125,13 +125,15 @@ services:
       - tag:web
 ```
 
-A configuration file needs `version`, `tailnet`, and at least one section. A `settings`, `dns`, or `contacts` section without keys does not count. `prune` is optional. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
+A configuration file needs `version`, `tailnet`, and at least one section. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
+
+A `settings`, `dns`, or `contacts` section that has no keys does not count as a section. `prune` is optional.
 
 The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, `null` values, and numbers with a fraction.
 
 ### Omitted keys are not managed
 
-taildef leaves a key alone if the key is absent from the configuration file. The key is not part of the diff, and taildef does not change it. taildef manages every key that is present, including a key set to `false`, `[]`, or `{}`.
+taildef leaves a key alone if the key is absent from the configuration file. The key is not part of the diff, and taildef does not change it. taildef manages every key that is present, including a key set to `false` or `[]`.
 
 ```yaml
 dns:
@@ -139,23 +141,23 @@ dns:
   # nameservers is absent: taildef keeps the current nameservers
 ```
 
-taildef manages a list as a whole. If the file contains `nameservers`, `searchPaths`, the nameservers of a split DNS domain, or the `ports` or `tags` of a service, the tailnet gets exactly the entries that the list contains.
+taildef replaces a list as a whole. The lists are `nameservers`, `searchPaths`, the nameservers of a split DNS domain, and the `ports` and `tags` of a service. After an apply, the tailnet has exactly the entries that the file lists.
+
+The server can change one value when taildef writes another. For example, a change to `nameservers` can change MagicDNS. At the end of an apply, taildef reads the tailnet again. If a managed key differs from the file, the apply fails, and the next `taildef apply` plans the remaining difference. taildef does not check keys that you do not manage.
 
 ### `prune`
 
-`services` and `dns.splitDNS` are maps from a name to an entry. taildef creates and updates the entries that the file declares. By default, taildef leaves alone a service or a split DNS domain that the file does not declare. Removing an entry from the file therefore does not delete it from the tailnet.
+`services` and `dns.splitDNS` are maps from a name to an entry. taildef creates and updates the entries that the file declares. By default, taildef leaves alone a service or a split DNS domain that the file does not declare. If you remove an entry from the file, the entry stays in the tailnet.
 
-To make the file the complete set, list the map under `prune`:
+To make the file the complete set of entries, list the map under `prune`:
 
 ```yaml
 prune: [services, splitDNS]
 ```
 
-For each map in `prune`, taildef deletes every entry that the file does not declare. The plan shows each such deletion with `(not declared)`. taildef cannot tell who created an entry, so `prune` also deletes entries that another tool or another configuration file created. Do not prune a map that something else writes to.
+For each map in `prune`, taildef deletes every entry that the file does not declare. The plan marks each of these deletions with `(not declared)`. taildef cannot tell who created an entry, so `prune` also deletes entries that another tool or another configuration file created. Do not prune a map that another tool or another configuration file also writes.
 
-A map in `prune` must be present in the file. To delete every service, write `services: {}` and prune `services`.
-
-The server can change one value when taildef writes another. For example, a change to `nameservers` can change MagicDNS. At the end of an apply, taildef reads the tailnet again. If a managed key differs from the file, the apply fails, and the next `taildef apply` plans the remaining difference. taildef does not check keys that you do not manage.
+taildef rejects a name in `prune` if the file does not contain that map. To delete every service, write `services: {}` and prune `services`.
 
 ### `policy`
 
@@ -203,7 +205,7 @@ The keys are `account`, `support`, and `security`. Each value is an email addres
 
 `services` is a map from a service name of the form `svc:<name>` to the keys `ports`, `tags`, and `comment`. taildef does not manage a key that a service leaves out. taildef compares `ports` and `tags` without regard to order.
 
-To update a service, taildef writes back the service as it read it, with the managed keys replaced. The update keeps every other field that the API returned, such as the assigned addresses and the annotations, including a field that this version of taildef does not know. If any part of the service changes while `taildef apply` waits for confirmation, the apply stops and writes nothing.
+To update a service, taildef writes back the service as it read it, with the managed keys replaced. The update keeps every other field that the API returned, such as the assigned addresses and the annotations. taildef also keeps a field that this version of taildef does not know. If any part of the service changes while `taildef apply` waits for confirmation, the apply stops and writes nothing.
 
 taildef deletes a service only if `prune` lists `services` and the file does not declare the service. See [`prune`](#prune).
 
@@ -295,7 +297,7 @@ go test ./...
 
 The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. `go test ./...` contacts no real tailnet.
 
-The smoke test runs the built binary against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing.
+The smoke test runs the built binary against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing. The test stops before it changes anything if the tailnet already has a service named `svc:taildef-smoke`.
 
 ```sh
 TAILDEF_SMOKE_TAILNET=example.ts.net TAILSCALE_API_KEY=tskey-api-... \
