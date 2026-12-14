@@ -244,7 +244,7 @@ func (c *Config) validate() error {
 					fail("dns.splitDNS: domain must not be empty")
 				}
 				if len(servers) == 0 {
-					fail("dns.splitDNS[%q]: must list at least one nameserver; remove the domain to delete it", domain)
+					fail("dns.splitDNS[%q]: must list at least one nameserver; to delete the domain, remove it and list splitDNS under prune", domain)
 				}
 			}
 		}
