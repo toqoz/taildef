@@ -120,10 +120,14 @@ func TestSmoke(t *testing.T) {
 		edit(config, func(s string) string {
 			s = replaceNumber(s, "devicesKeyDurationDays", 90, 45)
 			s = replaceNumber(s, "adminConsoleSessionTimeoutMinutes", 1440, 2880)
+			for _, key := range []string{"devicesApprovalOn", "devicesAutoUpdatesOn"} {
+				s = flipBool(s, key)
+			}
+			s = regexp.MustCompile(`usersRoleAllowedToJoinExternalTailnets: (admin|none)`).ReplaceAllString(s, "usersRoleAllowedToJoinExternalTailnets: member")
 			s = regexp.MustCompile(`aclsExternallyManagedOn: \w+`).ReplaceAllString(s, "aclsExternallyManagedOn: true")
 			return regexp.MustCompile(`aclsExternalLink: .*`).ReplaceAllString(s, "aclsExternalLink: https://example.com/taildef-smoke")
 		})
-		applyAndVerify("devicesKeyDurationDays", "adminConsoleSessionTimeoutMinutes", "aclsExternalLink")
+		applyAndVerify("devicesKeyDurationDays", "adminConsoleSessionTimeoutMinutes", "aclsExternalLink", "devicesApprovalOn", "devicesAutoUpdatesOn")
 	})
 
 	t.Run("dns", func(t *testing.T) {
@@ -254,6 +258,14 @@ func replaceNumber(config, key string, a, b int) string {
 		}
 		return fmt.Sprintf("%s: %d", key, a)
 	})
+}
+
+// flipBool inverts a boolean setting.
+func flipBool(config, key string) string {
+	if strings.Contains(config, key+": true") {
+		return strings.Replace(config, key+": true", key+": false", 1)
+	}
+	return strings.Replace(config, key+": false", key+": true", 1)
 }
 
 // setSection replaces one top-level section of the configuration.

@@ -143,7 +143,22 @@ Before taildef writes a changed policy file, the API validates the file and runs
 
 ### `settings`
 
-The keys are `aclsExternallyManagedOn`, `aclsExternalLink`, `devicesApprovalOn`, `devicesAutoUpdatesOn`, `devicesKeyDurationDays`, `usersApprovalOn`, `usersRoleAllowedToJoinExternalTailnets`, `networkFlowLoggingOn`, `postureIdentityCollectionOn`, `httpsEnabled`, `routeSelection`, and `adminConsoleSessionTimeoutMinutes`.
+| Key | Value | Changed on a real tailnet |
+|---|---|---|
+| `aclsExternallyManagedOn` | `true` or `false` | Yes |
+| `aclsExternalLink` | A URL | Yes |
+| `devicesApprovalOn` | `true` or `false` | Yes |
+| `devicesAutoUpdatesOn` | `true` or `false` | Yes |
+| `devicesKeyDurationDays` | A number of days | Yes |
+| `usersApprovalOn` | `true` or `false` | Yes |
+| `usersRoleAllowedToJoinExternalTailnets` | `none`, `admin`, or `member` | Yes |
+| `httpsEnabled` | `true` or `false` | Yes |
+| `adminConsoleSessionTimeoutMinutes` | A number of minutes | Yes |
+| `networkFlowLoggingOn` | `true` or `false` | No |
+| `postureIdentityCollectionOn` | `true` or `false` | No |
+| `routeSelection` | A route selection mode, for example `active-passive-failover` | No |
+
+taildef reads and compares every key in this table on a real tailnet. For the three keys marked No, nobody has seen taildef change the value. The plan of the test tailnet does not include those features, and the API refused the change with `feature not available on current billing plan`. If a write of one of these keys behaves differently from the others, `taildef apply` reports the failure, or its final read of the tailnet reports the difference.
 
 `aclsExternallyManagedOn: true` makes the admin console show the policy file as externally managed.
 
@@ -230,7 +245,7 @@ An OAuth client needs the scopes of the keys that the configuration file manages
 
 `all:read` and `all` cover every row.
 
-Runs against a real tailnet confirmed every read scope in this table. They confirmed the write scope for `policy`, `dns`, `contacts`, `services`, and these settings: `aclsExternallyManagedOn`, `httpsEnabled`, `devicesKeyDurationDays`, and `usersApprovalOn`. The write scope of the other settings follows from their read scope and is not confirmed. For `networkFlowLoggingOn` and `postureIdentityCollectionOn`, the plan of the test tailnet does not include the feature, so the API refused the change for that reason.
+Runs against a real tailnet confirmed every read scope in this table. They confirmed the write scope for `policy`, `dns`, `contacts`, `services`, and these settings: `aclsExternallyManagedOn`, `httpsEnabled`, `devicesKeyDurationDays`, and `usersApprovalOn`. The write scope of the other settings follows from their read scope and is not confirmed.
 
 The Tailscale documentation states that `policy_file` can also need `devices:core:read` and `devices:posture_attributes`. The test tailnet did not need them.
 
