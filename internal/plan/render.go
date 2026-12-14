@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/toqoz/taildef/internal/tailnet"
 )
 
 // Render writes a human-readable description of the plan.
@@ -82,6 +84,11 @@ func RenderOp(w io.Writer, op Op) {
 		}
 		if op.Old.Comment != op.New.Comment {
 			line("comment: %s -> %s", quote(op.Old.Comment), quote(op.New.Comment))
+		}
+		// Taking ownership is a change of its own: from here on, removing
+		// the service from the configuration deletes it.
+		if !op.Old.Managed() {
+			line("%s: (unset) -> %s; taildef will delete this service when it is removed from the configuration", tailnet.ManagedAnnotation, quote(tailnet.ManagedAnnotationValue))
 		}
 	case ServiceDelete:
 		fmt.Fprintf(w, "- %s\n", op.Target())

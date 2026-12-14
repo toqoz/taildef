@@ -356,9 +356,21 @@ func TestServices(t *testing.T) {
 	e.wantWrites(`PUT /vip-services/svc:db {"name":"svc:db","annotations":{"taildef/managed":"true"},"ports":["tcp:5432"]}`)
 
 	// Updating keeps what taildef does not manage, such as the addresses.
+	// The first update of an imported service also takes ownership, and
+	// the plan says so.
 	e.server.Writes = nil
 	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
+	out = e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, `taildef/managed: (unset) -> "true"`)
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+
+	// A later update of the same service does not announce it again.
+	e.edit("tailnet.yaml", "      - tcp:80\n", "")
+	out = e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	if strings.Contains(out, "taildef/managed") {
+		t.Errorf("ownership was announced for a service that is already owned:\n%s", out)
+	}
+	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
 	e.wantWrites(`PUT /vip-services/svc:web {"name":"svc:web","addrs":["100.100.0.1","fd7a::1"],"annotations":{"taildef/managed":"true"},"ports":["tcp:443","tcp:80"],"tags":["tag:web"]}`)
 
 	// A service created elsewhere is reported and left alone.

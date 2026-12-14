@@ -132,7 +132,7 @@ A service is identified by its `svc:<name>`. taildef manages `ports`, `tags` and
 
 Since nothing is stored between runs, ownership is recorded on the service itself. Every service taildef creates or updates gets the annotation `taildef/managed: "true"`.
 
-- A declared service that differs is created or updated, and marked.
+- A declared service that differs is created or updated, and marked. The plan shows when a service gets the mark.
 - A declared service that already matches is left untouched and unmarked.
 - An undeclared service with the mark is deleted.
 - An undeclared service without the mark is reported in the plan and left alone.
