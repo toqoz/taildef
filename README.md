@@ -112,7 +112,7 @@ Lists and maps are managed as a whole. Declaring `splitDNS` removes the domains 
 
 Settings can depend on each other on the server. Changing `nameservers`, for example, may change MagicDNS. `apply` reads the result back at the end: if a managed key ended up different it fails and the next run corrects it. A key you do not manage is not watched.
 
-Unknown keys, duplicate keys and explicit `null` values are errors. The file must contain a single YAML document.
+Unknown keys, duplicate keys, keys that are not plain strings, aliases and explicit `null` values are errors. The file must contain a single YAML document.
 
 ### Policy
 

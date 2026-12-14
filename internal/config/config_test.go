@@ -52,6 +52,9 @@ func TestParseRejects(t *testing.T) {
 		"empty split DNS":    {head + "dns:\n  splitDNS:\n    corp.example.com: []\n", "at least one nameserver"},
 		"contact":            {head + "contacts:\n  account: nobody\n", "must be an email address"},
 		"second document":    {head + "---\nservices: {}\n", "exactly one YAML document"},
+		"binary key":         {head + "services:\n  svc:web: {ports: [\"tcp:443\"]}\n  !!binary c3ZjOndlYg==: {}\n", "keys must be strings"},
+		"numeric key":        {head + "dns:\n  splitDNS:\n    1.5: [\"10.0.0.53\"]\n", "keys must be strings"},
+		"merge key":          {head + "dns:\n  <<: {magicDNS: true}\n", "keys must be strings"},
 		"wrong type":         {head + "settings:\n  httpsEnabled: 3\n", "cannot unmarshal"},
 	} {
 		t.Run(name, func(t *testing.T) {

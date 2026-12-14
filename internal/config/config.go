@@ -67,14 +67,13 @@ func Load(path string) (*Config, error) {
 // Parse decodes and validates the content of a configuration file. It does
 // not read the policy file.
 func Parse(data []byte) (*Config, error) {
-	// An explicit null is ambiguous between "unmanaged" and "empty", so it
-	// is rejected instead of guessed. Duplicate keys are rejected by the
-	// YAML decoder itself.
+	// Constructs that would be decoded into something other than what is
+	// written are rejected on the syntax tree, before decoding.
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
-	if err := rejectNulls(&root); err != nil {
+	if err := checkNodes(&root); err != nil {
 		return nil, err
 	}
 
@@ -95,15 +94,31 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-func rejectNulls(n *yaml.Node) error {
-	if n.Kind == yaml.AliasNode {
+// checkNodes rejects aliases, nulls, and mapping keys that are not distinct
+// plain strings. An explicit null is ambiguous between "unmanaged" and
+// "empty". A key with another type, such as !!binary, can decode to the same
+// string as its neighbor and silently replace it.
+func checkNodes(n *yaml.Node) error {
+	switch {
+	case n.Kind == yaml.AliasNode:
 		return fmt.Errorf("line %d: aliases are not supported", n.Line)
-	}
-	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!null":
 		return fmt.Errorf("line %d: null is not allowed; omit the key to leave it unmanaged", n.Line)
+	case n.Kind == yaml.MappingNode:
+		seen := map[string]bool{}
+		for i := 0; i < len(n.Content); i += 2 {
+			key := n.Content[i]
+			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+				return fmt.Errorf("line %d: keys must be strings; quote the key if it looks like another type", key.Line)
+			}
+			if seen[key.Value] {
+				return fmt.Errorf("line %d: key %q is already defined", key.Line, key.Value)
+			}
+			seen[key.Value] = true
+		}
 	}
 	for _, c := range n.Content {
-		if err := rejectNulls(c); err != nil {
+		if err := checkNodes(c); err != nil {
 			return err
 		}
 	}
