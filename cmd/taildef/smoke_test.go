@@ -79,6 +79,13 @@ func TestSmoke(t *testing.T) {
 	t.Logf("snapshot of %s: %s", name, snapshot)
 	want(t, 0, "import", "--tailnet", name, "--out", snapshot)
 	snapshotConfig := filepath.Join(snapshot, "tailnet.yaml")
+	// The test creates, changes and deletes this service. One that is
+	// already there belongs to someone, and a restore cannot bring back the
+	// addresses it was assigned.
+	if strings.Contains(read(t, snapshotConfig), "\n  "+service+":\n") {
+		os.RemoveAll(snapshot)
+		t.Fatalf("%s already exists in %s; delete it or use another tailnet", service, name)
+	}
 	// The restore prunes, so that it also removes what a failed run left.
 	restoreConfig := filepath.Join(snapshot, "restore.yaml")
 	write(t, restoreConfig, read(t, snapshotConfig)+"prune: [services, splitDNS]\n")
