@@ -110,7 +110,7 @@ dns:
 
 Lists and maps are managed as a whole. Declaring `splitDNS` removes the domains that are not listed in it.
 
-Unknown keys, duplicate keys and explicit `null` values are errors.
+Unknown keys, duplicate keys and explicit `null` values are errors. The file must contain a single YAML document.
 
 ### Policy
 
@@ -143,7 +143,7 @@ Renaming is not supported: a new name is a new service.
 
 | Command | Behavior |
 |---|---|
-| `taildef import --tailnet NAME --out DIR` | Write the current state as `tailnet.yaml` and `policy.hujson`. Existing files are kept unless `--force` is given. `--sections` limits what is imported. A section that cannot be read fails the import instead of being written as empty. |
+| `taildef import --tailnet NAME --out DIR` | Write the current state as `tailnet.yaml` and `policy.hujson`. Existing files are kept unless `--force` is given. Settings and contacts that the API does not return are left out. `--sections` limits what is imported. A section that cannot be read fails the import instead of being written as empty. |
 | `taildef validate [-f FILE]` | Check the configuration and the policy file syntax offline. `--remote` also validates the policy through the API. |
 | `taildef plan [-f FILE]` | Show the difference between the configuration and the tailnet. Changes nothing. |
 | `taildef apply [-f FILE]` | Show the plan, ask for confirmation, apply it, and read the result back. `--yes` skips the prompt. There is no implicit non-interactive mode. |
@@ -166,7 +166,7 @@ Set one of:
 | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client |
 | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_ID_TOKEN` | Workload identity federation, with an OIDC token from your CI provider |
 
-taildef only reads the sections that the configuration manages, so credentials need access to those sections and nothing else. It never needs access to devices.
+taildef only reads what the configuration manages: whole sections, and within `dns` the individual keys. Credentials need access to that and nothing else. It never needs access to devices.
 
 In CI, run `plan` for pull requests with read-only credentials, and give write credentials only to the job that applies the default branch.
 
