@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +43,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := parse(data)
+	cfg, err := Parse(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -63,7 +64,9 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-func parse(data []byte) (*Config, error) {
+// Parse decodes and validates the content of a configuration file. It does
+// not read the policy file.
+func Parse(data []byte) (*Config, error) {
 	// An explicit null is ambiguous between "unmanaged" and "empty", so it
 	// is rejected instead of guessed. Duplicate keys are rejected by the
 	// YAML decoder itself.
@@ -80,6 +83,11 @@ func parse(data []byte) (*Config, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, err
+	}
+	// A second document would be ignored, and with it whatever the author
+	// declared there.
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("the file must contain exactly one YAML document")
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err

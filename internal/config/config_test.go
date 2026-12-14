@@ -8,7 +8,7 @@ import (
 )
 
 func TestParseDistinguishesOmittedFromEmpty(t *testing.T) {
-	cfg, err := parse([]byte(`
+	cfg, err := Parse([]byte(`
 version: 1
 tailnet: example.com
 settings:
@@ -51,10 +51,11 @@ func TestParseRejects(t *testing.T) {
 		"service tag":        {head + "services:\n  svc:web:\n    tags: [web]\n", "tag:<name>"},
 		"empty split DNS":    {head + "dns:\n  splitDNS:\n    corp.example.com: []\n", "at least one nameserver"},
 		"contact":            {head + "contacts:\n  account: nobody\n", "must be an email address"},
+		"second document":    {head + "---\nservices: {}\n", "exactly one YAML document"},
 		"wrong type":         {head + "settings:\n  httpsEnabled: 3\n", "cannot unmarshal"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := parse([]byte(tc.in))
+			_, err := Parse([]byte(tc.in))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("error = %v, want it to contain %q", err, tc.want)
 			}
