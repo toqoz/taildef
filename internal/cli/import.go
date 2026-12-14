@@ -78,15 +78,13 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	// Files are only ever created, never replaced: an import that fails
 	// halfway cannot leave a configuration next to the policy of another
 	// tailnet. Only what this run created is removed if it cannot finish.
-	files := []struct {
+	type file struct {
 		path string
 		data []byte
-	}{{configPath, data}}
+	}
+	files := []file{{configPath, data}}
 	if policy != nil {
-		files = append(files, struct {
-			path string
-			data []byte
-		}{policyPath, []byte(policy.HuJSON)})
+		files = append(files, file{policyPath, []byte(policy.HuJSON)})
 	}
 	var created []string
 	for _, f := range files {
