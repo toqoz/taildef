@@ -3,6 +3,7 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -175,46 +176,36 @@ func formatPolicy(s string) string {
 
 func diffSettings(want, have tailnet.Settings) (SettingsUpdate, error) {
 	var op SettingsUpdate
-	var missing []string
-	b := settingsDiff{op: &op, missing: &missing}
-	field(b, "aclsExternallyManagedOn", want.ACLsExternallyManagedOn, have.ACLsExternallyManagedOn, &op.Patch.ACLsExternallyManagedOn)
-	field(b, "aclsExternalLink", want.ACLsExternalLink, have.ACLsExternalLink, &op.Patch.ACLsExternalLink)
-	field(b, "devicesApprovalOn", want.DevicesApprovalOn, have.DevicesApprovalOn, &op.Patch.DevicesApprovalOn)
-	field(b, "devicesAutoUpdatesOn", want.DevicesAutoUpdatesOn, have.DevicesAutoUpdatesOn, &op.Patch.DevicesAutoUpdatesOn)
-	field(b, "devicesKeyDurationDays", want.DevicesKeyDurationDays, have.DevicesKeyDurationDays, &op.Patch.DevicesKeyDurationDays)
-	field(b, "usersApprovalOn", want.UsersApprovalOn, have.UsersApprovalOn, &op.Patch.UsersApprovalOn)
-	field(b, "usersRoleAllowedToJoinExternalTailnets", want.UsersRoleAllowedToJoinExternalTailnets, have.UsersRoleAllowedToJoinExternalTailnets, &op.Patch.UsersRoleAllowedToJoinExternalTailnets)
-	field(b, "networkFlowLoggingOn", want.NetworkFlowLoggingOn, have.NetworkFlowLoggingOn, &op.Patch.NetworkFlowLoggingOn)
-	field(b, "postureIdentityCollectionOn", want.PostureIdentityCollectionOn, have.PostureIdentityCollectionOn, &op.Patch.PostureIdentityCollectionOn)
-	field(b, "httpsEnabled", want.HTTPSEnabled, have.HTTPSEnabled, &op.Patch.HTTPSEnabled)
-	field(b, "routeSelection", want.RouteSelection, have.RouteSelection, &op.Patch.RouteSelection)
-	if len(missing) > 0 {
-		return SettingsUpdate{}, fmt.Errorf("settings: current value is unknown for %v", missing)
-	}
-	return op, nil
+	p := &op.Patch
+	err := errors.Join(
+		diffSetting(&op, "aclsExternallyManagedOn", want.ACLsExternallyManagedOn, have.ACLsExternallyManagedOn, &p.ACLsExternallyManagedOn),
+		diffSetting(&op, "aclsExternalLink", want.ACLsExternalLink, have.ACLsExternalLink, &p.ACLsExternalLink),
+		diffSetting(&op, "devicesApprovalOn", want.DevicesApprovalOn, have.DevicesApprovalOn, &p.DevicesApprovalOn),
+		diffSetting(&op, "devicesAutoUpdatesOn", want.DevicesAutoUpdatesOn, have.DevicesAutoUpdatesOn, &p.DevicesAutoUpdatesOn),
+		diffSetting(&op, "devicesKeyDurationDays", want.DevicesKeyDurationDays, have.DevicesKeyDurationDays, &p.DevicesKeyDurationDays),
+		diffSetting(&op, "usersApprovalOn", want.UsersApprovalOn, have.UsersApprovalOn, &p.UsersApprovalOn),
+		diffSetting(&op, "usersRoleAllowedToJoinExternalTailnets", want.UsersRoleAllowedToJoinExternalTailnets, have.UsersRoleAllowedToJoinExternalTailnets, &p.UsersRoleAllowedToJoinExternalTailnets),
+		diffSetting(&op, "networkFlowLoggingOn", want.NetworkFlowLoggingOn, have.NetworkFlowLoggingOn, &p.NetworkFlowLoggingOn),
+		diffSetting(&op, "postureIdentityCollectionOn", want.PostureIdentityCollectionOn, have.PostureIdentityCollectionOn, &p.PostureIdentityCollectionOn),
+		diffSetting(&op, "httpsEnabled", want.HTTPSEnabled, have.HTTPSEnabled, &p.HTTPSEnabled),
+		diffSetting(&op, "routeSelection", want.RouteSelection, have.RouteSelection, &p.RouteSelection),
+	)
+	return op, err
 }
 
-type settingsDiff struct {
-	op      *SettingsUpdate
-	missing *[]string
-}
-
-// field records a change to one managed setting. An unknown current value is
-// an error instead of a diff: a value that cannot be compared cannot be
-// shown for review either.
-func field[T comparable](b settingsDiff, name string, want, have *T, patch **T) {
-	if want == nil {
-		return
+// diffSetting records a change to one managed setting. An unknown current
+// value is an error instead of a diff: a value that cannot be compared
+// cannot be shown for review either.
+func diffSetting[T comparable](op *SettingsUpdate, name string, want, have *T, patch **T) error {
+	switch {
+	case want == nil:
+	case have == nil:
+		return fmt.Errorf("settings.%s: current value is unknown", name)
+	case *want != *have:
+		*patch = want
+		op.Changes = append(op.Changes, FieldChange{Name: name, Old: fmt.Sprint(*have), New: fmt.Sprint(*want)})
 	}
-	if have == nil {
-		*b.missing = append(*b.missing, name)
-		return
-	}
-	if *want == *have {
-		return
-	}
-	*patch = want
-	b.op.Changes = append(b.op.Changes, FieldChange{Name: name, Old: fmt.Sprint(*have), New: fmt.Sprint(*want)})
+	return nil
 }
 
 func diffDNS(want, have tailnet.DNS) []Op {
