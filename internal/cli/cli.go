@@ -220,20 +220,21 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 		}
 	}
 
-	fmt.Fprintln(a.Stdout)
 	results := plan.Execute(ctx, api, p.Ops)
+	var report strings.Builder
 	failed := false
 	for _, r := range results {
 		switch r.Status {
 		case plan.Done:
-			fmt.Fprintf(a.Stdout, "applied  %s\n", r.Op.Target())
+			fmt.Fprintf(&report, "applied  %s\n", r.Op.Target())
 		case plan.Failed:
 			failed = true
-			fmt.Fprintf(a.Stdout, "FAILED   %s: %v\n", r.Op.Target(), r.Err)
+			fmt.Fprintf(&report, "FAILED   %s: %v\n", r.Op.Target(), r.Err)
 		case plan.Pending:
-			fmt.Fprintf(a.Stdout, "skipped  %s\n", r.Op.Target())
+			fmt.Fprintf(&report, "skipped  %s\n", r.Op.Target())
 		}
 	}
+	a.report("\n" + report.String())
 	if failed {
 		return ExitError, errors.New("apply stopped at the first failure; a failed write may still have taken effect, so run plan to see what is left")
 	}
@@ -244,12 +245,49 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 		return ExitError, fmt.Errorf("applied, but the result could not be verified: %w", err)
 	}
 	if !after.Empty() {
-		fmt.Fprintln(a.Stdout, "\nStill different after apply:")
-		plan.Render(a.Stdout, after)
+		var still strings.Builder
+		plan.Render(&still, after)
+		a.report("\nStill different after apply:\n" + still.String())
 		return ExitError, errors.New("the tailnet does not match the configuration after apply")
 	}
-	fmt.Fprintf(a.Stdout, "\nApplied %d change(s). The tailnet matches the configuration.\n", len(p.Ops))
+	if err := verifyOwnership(ctx, api, p.Ops); err != nil {
+		return ExitError, err
+	}
+	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", len(p.Ops)))
 	return ExitOK, nil
+}
+
+// verifyOwnership checks that the services this run wrote carry the mark
+// that lets a later run delete them. The comparison above cannot see a
+// missing mark: an unmarked service that matches is not a difference.
+func verifyOwnership(ctx context.Context, api tailnet.API, ops []plan.Op) error {
+	var written []string
+	for _, op := range ops {
+		if put, ok := op.(plan.ServicePut); ok {
+			written = append(written, put.New.Name)
+		}
+	}
+	if len(written) == 0 {
+		return nil
+	}
+	services, err := api.Services(ctx)
+	if err != nil {
+		return fmt.Errorf("applied, but the result could not be verified: %w", err)
+	}
+	for _, svc := range services {
+		if slices.Contains(written, svc.Name) && !svc.Managed() {
+			return fmt.Errorf("services[%q] was stored without the %s annotation; taildef will not delete it when it is removed from the configuration", svc.Name, tailnet.ManagedAnnotation)
+		}
+	}
+	return nil
+}
+
+// report writes what apply did. By now writes have been attempted, so the
+// account of them must not be lost: if stdout fails, it goes to stderr.
+func (a App) report(text string) {
+	if _, err := io.WriteString(a.Stdout, text); err != nil {
+		io.WriteString(a.Stderr, text)
+	}
 }
 
 // show writes the plan, followed by the prompt if there is one, and reports

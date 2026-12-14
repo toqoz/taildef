@@ -545,3 +545,41 @@ func TestImportDoesNotFollowADanglingLink(t *testing.T) {
 	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "settings")
 	wantContains(t, out, "already exists")
 }
+
+func TestApplyFailsWhenAServiceLosesItsOwnershipMark(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.server.DropAnnotations = true
+	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
+	out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config(), "--yes")
+	wantContains(t, out, `services["svc:web"] was stored without the taildef/managed annotation`)
+}
+
+func TestApplyReportSurvivesAFailingStdout(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	e.server.Fail = map[string]int{"POST /dns/preferences": http.StatusForbidden}
+
+	// Stdout takes the plan and then breaks.
+	var errOut bytes.Buffer
+	app := cli.App{Stdin: strings.NewReader(""), Stdout: &breakingWriter{}, Stderr: &errOut, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "-f", e.config(), "--yes"}); code != cli.ExitError {
+		t.Fatalf("exit %d, want %d", code, cli.ExitError)
+	}
+	wantContains(t, errOut.String(), "applied  settings", "FAILED   dns.magicDNS")
+}
+
+// breakingWriter accepts one write and fails every later one.
+type breakingWriter struct{ used bool }
+
+func (w *breakingWriter) Write(p []byte) (int, error) {
+	if w.used {
+		return 0, errors.New("disk full")
+	}
+	w.used = true
+	return len(p), nil
+}
