@@ -23,7 +23,7 @@ func Render(w io.Writer, p Plan) {
 		fmt.Fprintln(w, "No changes. The tailnet matches the configuration.")
 		return
 	}
-	fmt.Fprintf(w, "\n%d change(s) to apply.\n", len(p.Ops))
+	fmt.Fprintf(w, "\n%d change(s) to apply.\n", p.Changes())
 }
 
 // RenderOp writes one operation with the values it changes.

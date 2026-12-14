@@ -684,3 +684,13 @@ func TestSettingsTheCredentialsMayNotReadAreNotInvented(t *testing.T) {
 		t.Errorf("an unreadable setting was imported as empty:\n%s", data)
 	}
 }
+
+func TestPlanCountsAndShowsEachSetting(t *testing.T) {
+	e := newEnv(t)
+	e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "settings, dns")
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.edit("tailnet.yaml", "usersRoleAllowedToJoinExternalTailnets: admin", "usersRoleAllowedToJoinExternalTailnets: \"\"")
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	// Two settings are two changes, and an empty string is visible.
+	wantContains(t, out, `usersRoleAllowedToJoinExternalTailnets: "admin" -> ""`, "2 change(s) to apply")
+}

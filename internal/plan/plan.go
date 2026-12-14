@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/tailscale/hujson"
 
@@ -36,6 +37,23 @@ type Plan struct {
 
 // Empty reports whether the tailnet already matches the configuration.
 func (p Plan) Empty() bool { return len(p.Ops) == 0 }
+
+// Changes counts what a reader of the plan sees as separate changes: each
+// setting and each split DNS domain on its own, everything else once.
+func (p Plan) Changes() int {
+	n := 0
+	for _, op := range p.Ops {
+		switch op := op.(type) {
+		case SettingsUpdate:
+			n += len(op.Changes)
+		case SplitDNSUpdate:
+			n += len(op.Patch)
+		default:
+			n++
+		}
+	}
+	return n
+}
 
 // FieldChange is one changed scalar field.
 type FieldChange struct {
@@ -206,9 +224,18 @@ func diffSetting[T comparable](op *SettingsUpdate, name string, want, have *T, p
 		return fmt.Errorf("settings.%s: current value is unknown; the API returns only the settings the credentials may read", name)
 	case *want != *have:
 		*patch = want
-		op.Changes = append(op.Changes, FieldChange{Name: name, Old: fmt.Sprint(*have), New: fmt.Sprint(*want)})
+		op.Changes = append(op.Changes, FieldChange{Name: name, Old: display(*have), New: display(*want)})
 	}
 	return nil
+}
+
+// display renders a setting value, with strings quoted so that an empty
+// one is visible.
+func display(v any) string {
+	if s, ok := v.(string); ok {
+		return strconv.Quote(s)
+	}
+	return fmt.Sprint(v)
 }
 
 func diffDNS(want, have tailnet.DNS) []Op {

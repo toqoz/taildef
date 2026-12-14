@@ -264,7 +264,7 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 	if err := verifyOwnership(p.Ops, state); err != nil {
 		return ExitError, err
 	}
-	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", len(p.Ops)))
+	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", p.Changes()))
 	return ExitOK, nil
 }
 
