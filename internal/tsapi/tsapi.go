@@ -121,8 +121,16 @@ const settingsPath = "settings"
 
 func (a *api) Settings(ctx context.Context) (tailnet.Settings, error) {
 	var s tailnet.Settings
-	err := a.do(ctx, http.MethodGet, settingsPath, nil, &s)
-	return s, err
+	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &s); err != nil {
+		return tailnet.Settings{}, err
+	}
+	// The API leaves this key out while no link is set, so here an absent
+	// key is a known value. Without it the link could never be set, because
+	// a setting with an unknown current value is not planned.
+	if s.ACLsExternalLink == nil {
+		s.ACLsExternalLink = new(string)
+	}
+	return s, nil
 }
 
 func (a *api) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {

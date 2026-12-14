@@ -76,7 +76,6 @@ func New() *Server {
 		Policy:  "// Example policy.\n{\n\t\"tagOwners\": {\"tag:web\": [\"autogroup:admin\"]},\n\t\"grants\": [\n\t\t// Everyone can reach everything.\n\t\t{\"src\": [\"*\"], \"dst\": [\"*\"], \"ip\": [\"*\"]},\n\t],\n}\n",
 		Settings: map[string]any{
 			"aclsExternallyManagedOn":                false,
-			"aclsExternalLink":                       "",
 			"devicesApprovalOn":                      false,
 			"devicesAutoUpdatesOn":                   false,
 			"devicesKeyDurationDays":                 180,
@@ -86,7 +85,8 @@ func New() *Server {
 			"regionalRoutingOn":                      false,
 			"postureIdentityCollectionOn":            false,
 			"httpsEnabled":                           true,
-			"routeSelection":                         "",
+			"routeSelection":                         "active-passive-failover",
+			"adminConsoleSessionTimeoutMinutes":      2160,
 		},
 		MagicDNS:    true,
 		Nameservers: []string{"1.1.1.1"},

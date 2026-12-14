@@ -191,6 +191,7 @@ func diffSettings(want, have tailnet.Settings) (SettingsUpdate, error) {
 		diffSetting(&op, "postureIdentityCollectionOn", want.PostureIdentityCollectionOn, have.PostureIdentityCollectionOn, &p.PostureIdentityCollectionOn),
 		diffSetting(&op, "httpsEnabled", want.HTTPSEnabled, have.HTTPSEnabled, &p.HTTPSEnabled),
 		diffSetting(&op, "routeSelection", want.RouteSelection, have.RouteSelection, &p.RouteSelection),
+		diffSetting(&op, "adminConsoleSessionTimeoutMinutes", want.AdminConsoleSessionTimeoutMinutes, have.AdminConsoleSessionTimeoutMinutes, &p.AdminConsoleSessionTimeoutMinutes),
 	)
 	return op, err
 }

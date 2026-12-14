@@ -53,6 +53,7 @@ type Settings struct {
 	PostureIdentityCollectionOn            *bool   `yaml:"postureIdentityCollectionOn,omitempty" json:"postureIdentityCollectionOn,omitempty"`
 	HTTPSEnabled                           *bool   `yaml:"httpsEnabled,omitempty" json:"httpsEnabled,omitempty"`
 	RouteSelection                         *string `yaml:"routeSelection,omitempty" json:"routeSelection,omitempty"`
+	AdminConsoleSessionTimeoutMinutes      *int    `yaml:"adminConsoleSessionTimeoutMinutes,omitempty" json:"adminConsoleSessionTimeoutMinutes,omitempty"`
 }
 
 // DNS holds tailnet DNS configuration. A nil field is unmanaged. A non-nil

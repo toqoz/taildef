@@ -143,7 +143,7 @@ Before taildef writes a changed policy file, the API validates the file and runs
 
 ### `settings`
 
-The keys are `aclsExternallyManagedOn`, `aclsExternalLink`, `devicesApprovalOn`, `devicesAutoUpdatesOn`, `devicesKeyDurationDays`, `usersApprovalOn`, `usersRoleAllowedToJoinExternalTailnets`, `networkFlowLoggingOn`, `postureIdentityCollectionOn`, `httpsEnabled`, and `routeSelection`.
+The keys are `aclsExternallyManagedOn`, `aclsExternalLink`, `devicesApprovalOn`, `devicesAutoUpdatesOn`, `devicesKeyDurationDays`, `usersApprovalOn`, `usersRoleAllowedToJoinExternalTailnets`, `networkFlowLoggingOn`, `postureIdentityCollectionOn`, `httpsEnabled`, `routeSelection`, and `adminConsoleSessionTimeoutMinutes`.
 
 `aclsExternallyManagedOn: true` makes the admin console show the policy file as externally managed.
 
