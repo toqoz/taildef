@@ -11,11 +11,12 @@ $ taildef plan
 Tailnet: example.com
 
 ~ settings
+    devicesKeyDurationDays: 180 -> 90
     httpsEnabled: false -> true
 ~ dns.nameservers
     ["1.1.1.1"] -> ["1.1.1.1","9.9.9.9"]
 
-2 change(s) to apply.
+3 change(s) to apply.
 ```
 
 ## What taildef manages
@@ -64,7 +65,7 @@ go install github.com/toqoz/taildef/cmd/taildef@latest
 
    `taildef import` writes `tailnet.yaml` and `policy.hujson`. It reads every section, and it writes no file if it cannot read one of them. If your credentials cannot read every section, limit the import, for example with `--sections policy,dns`.
 
-3. Run a plan. A plan that directly follows an import reports no changes.
+3. Run a plan. Until you edit the files, the plan reports no changes.
 
    ```sh
    taildef plan
@@ -80,7 +81,7 @@ go install github.com/toqoz/taildef/cmd/taildef@latest
 ## Run taildef in CI
 
 - To detect drift, run `taildef plan` on a schedule. Exit code 2 means that the tailnet differs from the configuration file.
-- To apply without a prompt, run `taildef apply --yes`. taildef has no other non-interactive mode.
+- To apply without a prompt, run `taildef apply --yes`. Without `--yes`, an apply that has changes always waits for an answer.
 - Give write credentials only to the job that applies the default branch. Do not give credentials to code from an untrusted pull request.
 - Run one apply at a time for each tailnet. taildef has no lock.
 - Before you run `taildef plan` on pull requests, note that the plan prints the policy diff and other tailnet values into the job log. The job log of a public repository is public. Read scopes are enough for a plan, including a plan that changes the policy file.
@@ -115,7 +116,7 @@ services:
       - tag:web
 ```
 
-`version` and `tailnet` are required. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
+`version`, `tailnet`, and at least one section are required. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
 
 The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, and `null` values.
 
@@ -129,7 +130,7 @@ dns:
   # nameservers is absent: taildef keeps the current nameservers
 ```
 
-taildef manages a list or a map as a whole. If the file contains `splitDNS`, taildef removes every split DNS domain that `splitDNS` does not list.
+taildef manages a list or a map as a whole. The rule about absent keys applies to the keys of the configuration file, not to the entries of a list or a map. If the file contains `splitDNS`, taildef removes every split DNS domain that `splitDNS` does not list.
 
 The server can change one value when taildef writes another. For example, a change to `nameservers` can change MagicDNS. At the end of an apply, taildef reads the tailnet again. If a managed key differs from the file, the apply fails, and the next `taildef apply` plans the remaining difference. taildef does not check keys that you do not manage.
 
@@ -139,7 +140,7 @@ The server can change one value when taildef writes another. For example, a chan
 
 taildef manages the whole policy file and sends it as written, comments included. Tailscale stores the file in the standard HuJSON format, so taildef compares both sides in that format. A change to whitespace or to a trailing comma is not a change. A change to a comment is a change. The plan shows the diff in the standard format.
 
-Before taildef writes a changed policy file, the API validates the file and runs its `tests` and `sshTests`. If validation fails, taildef applies nothing, including changes to other sections.
+If the policy file differs from the stored one, `taildef plan` and `taildef apply` ask the API to validate it. The API checks the file and runs its `tests` and `sshTests`. If validation fails, the command stops before it shows a plan, and taildef applies nothing, including changes to other sections.
 
 ### `settings`
 
@@ -158,7 +159,7 @@ Before taildef writes a changed policy file, the API validates the file and runs
 | `postureIdentityCollectionOn` | `true` or `false` | No |
 | `routeSelection` | A route selection mode, for example `active-passive-failover` | No |
 
-taildef reads and compares every key in this table on a real tailnet. For the three keys marked No, nobody has seen taildef change the value. The plan of the test tailnet does not include those features, and the API refused the change with `feature not available on current billing plan`. If a write of one of these keys behaves differently from the others, `taildef apply` reports the failure, or its final read of the tailnet reports the difference.
+taildef reads and compares every key in this table on a real tailnet. For the three keys marked No, nobody has seen taildef change the value. The Tailscale pricing plan of the test tailnet does not include those features, and the API refused the change with `feature not available on current billing plan`. If a write of one of these keys behaves differently from the others, `taildef apply` reports the failure, or its final read of the tailnet reports the difference.
 
 `aclsExternallyManagedOn: true` makes the admin console show the policy file as externally managed.
 
@@ -177,7 +178,7 @@ The keys are `account`, `support`, and `security`. Each value is an email addres
 
 ### `services`
 
-`services` is a map from a service name of the form `svc:<name>` to the keys `ports`, `tags`, and `comment`. taildef compares `ports` and `tags` without regard to order.
+`services` is a map from a service name of the form `svc:<name>` to the keys `ports`, `tags`, and `comment`. taildef does not manage a key that a service leaves out. taildef compares `ports` and `tags` without regard to order.
 
 To update a service, taildef writes back the service as it read it, with the managed keys replaced. The update keeps the name, display name, assigned addresses, and annotations. The update does not keep a field that this version of taildef does not know. If any part of the service changes while `taildef apply` waits for confirmation, the apply stops and writes nothing.
 
@@ -187,7 +188,7 @@ If the configuration file has a `services` section, taildef treats each service 
 
 | Service | Action |
 |---|---|
-| Declared, and differs from the file | taildef creates or updates the service and adds the mark. The plan shows that the service gets the mark. |
+| Declared, and differs from the file | taildef creates or updates the service and adds the mark. When a service gets the mark, the plan shows the line `taildef/managed: (unset) -> "true"`. |
 | Declared, and matches the file | None. A service with the mark keeps it, and a service without the mark does not get it. |
 | Not declared, with the mark | taildef deletes the service. |
 | Not declared, without the mark | None. The plan prints a note about the service. |
@@ -202,9 +203,9 @@ taildef cannot rename a service. A new name is a new service.
 
 | Command | Behavior |
 |---|---|
-| `taildef import --tailnet NAME --out DIR` | Writes the current state as `tailnet.yaml` and `policy.hujson` in `DIR`. Fails if either file exists. Fails without writing if it cannot read a section. `--sections` limits the sections that it imports. If the API returns no value for a setting or a contact, the import leaves that key out and prints a note. |
-| `taildef validate [-f FILE]` | Checks the configuration file and the syntax of the policy file without a request to the API. `--remote` also validates the policy file through the API. |
-| `taildef plan [-f FILE]` | Prints the difference between the configuration file and the tailnet. Changes nothing. |
+| `taildef import --tailnet NAME --out DIR` | Writes the current state as `tailnet.yaml` and `policy.hujson` in `DIR`. Fails if either file exists. Fails without writing if it cannot read a section. Creates `DIR` if it does not exist. `--sections` limits the sections that it imports, and the file then contains only those sections. If the API returns no value for a setting or a contact, the import leaves that key out and prints a note. |
+| `taildef validate [-f FILE]` | Checks the structure of the configuration file and the syntax of the policy file without a request to the API. It does not check whether the API accepts each value. `--remote` also validates the policy file through the API, and nothing else. |
+| `taildef plan [-f FILE]` | Prints the difference between the configuration file and the tailnet. Validates a changed policy file through the API. Changes nothing. |
 | `taildef apply [-f FILE]` | Prints the plan. If the plan has changes, asks for confirmation, applies the changes, and reads the tailnet again to verify them. `--yes` skips the confirmation. |
 | `taildef version` | Prints the version. |
 
@@ -213,7 +214,7 @@ taildef cannot rename a service. A new name is a new service.
 | Exit code | Meaning |
 |---|---|
 | 0 | Success. For `taildef plan`, the tailnet matches the configuration file. |
-| 1 | Failure |
+| 1 | Failure. An apply that you do not confirm also exits with code 1. |
 | 2 | `taildef plan` only. The plan has changes. |
 
 ## Authentication
@@ -251,7 +252,7 @@ The Tailscale documentation states that `policy_file` can also need `devices:cor
 
 A missing scope shows in one of two ways:
 
-- The API answers a request for a whole section with `not found (404)`, for example `read dns.magicDNS: not found (404)`.
+- The API answers a request for a whole section with `not found (404)`, for example `read dns.magicDNS: not found (404)`. A wrong tailnet name gives a different message, `tailnet "NAME" not found (404)`.
 - The API leaves a setting that the credentials cannot read out of its answer. `taildef plan` then fails with `current value is unknown` for that setting, and `taildef import` leaves the setting out and prints a note.
 
 ### Other variables
@@ -267,7 +268,7 @@ taildef has no lock. Two checks limit what a concurrent change can overwrite:
 
 The other sections have no conditional write. Two applies that run at the same time can therefore interleave their writes.
 
-The API has no transactions. taildef runs the operations in order and stops at the first failure. It reports the operations that it applied, the operation that failed, and the operations that it skipped. taildef never retries a write. The next `taildef apply` computes the remaining changes from the current state of the tailnet.
+The API has no transactions. taildef runs the operations in a fixed order and stops at the first failure. The order is the policy file, settings, DNS, contacts, and then services. The policy file goes first because a service can use a tag that the policy file defines. It reports the operations that it applied, the operation that failed, and the operations that it skipped. taildef never retries a write. The next `taildef apply` computes the remaining changes from the current state of the tailnet.
 
 ## Not supported
 
