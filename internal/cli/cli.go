@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -37,6 +38,7 @@ Commands:
   validate  Check the configuration without changing anything
   plan      Show what apply would change (exit code 2 when there are changes)
   apply     Make the tailnet match the configuration
+  version   Print the version
 
 Run "taildef <command> -h" for the flags of a command.
 `
@@ -66,6 +68,13 @@ func (a App) Run(ctx context.Context, args []string) int {
 		run = a.runPlan
 	case "apply":
 		run = a.runApply
+	case "version":
+		version := "unknown"
+		if info, ok := debug.ReadBuildInfo(); ok {
+			version = info.Main.Version
+		}
+		fmt.Fprintln(a.Stdout, "taildef", version)
+		return ExitOK
 	case "help", "-h", "--help":
 		fmt.Fprint(a.Stdout, usage)
 		return ExitOK
