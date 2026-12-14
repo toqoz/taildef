@@ -192,11 +192,11 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 
 	if !*yes {
 		fmt.Fprintf(a.Stdout, "\nApply these changes to %s? Only \"yes\" is accepted: ", cfg.Tailnet)
-		answer, err := bufio.NewReader(a.Stdin).ReadString('\n')
-		if err != nil && strings.TrimSpace(answer) == "" {
-			return ExitError, errors.New("no confirmation given; pass --yes to apply without a prompt")
+		answer, err := a.readLine(ctx)
+		if err != nil {
+			return ExitError, err
 		}
-		if strings.TrimSpace(answer) != "yes" {
+		if answer != "yes" {
 			return ExitError, errors.New("apply cancelled")
 		}
 
@@ -242,6 +242,30 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 	}
 	fmt.Fprintf(a.Stdout, "\nApplied %d change(s). The tailnet matches the configuration.\n", len(p.Ops))
 	return ExitOK, nil
+}
+
+// readLine reads one line from stdin. It returns when ctx is cancelled even
+// though the read itself cannot be interrupted, so that Ctrl-C works at the
+// prompt.
+func (a App) readLine(ctx context.Context) (string, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReader(a.Stdin).ReadString('\n')
+		done <- result{strings.TrimSpace(line), err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", errors.New("apply cancelled")
+	case r := <-done:
+		if r.err != nil && r.line == "" {
+			return "", errors.New("no confirmation given; pass --yes to apply without a prompt")
+		}
+		return r.line, nil
+	}
 }
 
 var allSections = []string{"policy", "settings", "dns", "contacts", "services"}

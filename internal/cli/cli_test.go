@@ -3,10 +3,12 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/toqoz/taildef/internal/cli"
@@ -431,4 +433,47 @@ func TestUnsetContactIsOmittedByImport(t *testing.T) {
 	e.edit("tailnet.yaml", "contacts:", "contacts:\n  security: sec@example.com")
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites(`PATCH /contacts/security {"email":"sec@example.com"}`)
+}
+
+func TestCancellingAtThePromptAppliesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+
+	// Stdin never answers; the context is cancelled as Ctrl-C would do.
+	ctx, cancel := context.WithCancel(context.Background())
+	stdin, hold := io.Pipe()
+	defer hold.Close()
+	var out syncBuffer
+	out.onPrompt = cancel
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(ctx, []string{"apply", "-f", e.config()}); code != cli.ExitError {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitError, out.String())
+	}
+	wantContains(t, out.String(), "apply cancelled")
+	e.wantWrites()
+}
+
+// syncBuffer collects output and calls onPrompt once the prompt is shown.
+type syncBuffer struct {
+	mu       sync.Mutex
+	buf      bytes.Buffer
+	onPrompt func()
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.Contains(string(p), "Apply these changes") {
+		b.onPrompt()
+	}
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
