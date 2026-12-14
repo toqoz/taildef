@@ -103,10 +103,46 @@ func quote(s string) string {
 	return string(b)
 }
 
+// maxDiffCells bounds the memory of the alignment table in unifiedDiff.
+const maxDiffCells = 4 << 20
+
 // unifiedDiff returns the line diff of a and b with the given number of
 // context lines around each change.
 func unifiedDiff(a, b string, context int) []string {
 	x, y := splitLines(a), splitLines(b)
+
+	// The table below needs len(x)*len(y) cells. Lines shared at both ends
+	// are set aside first, which leaves only the changed region in the
+	// usual case of a small edit to a large file.
+	prefix := 0
+	for prefix < len(x) && prefix < len(y) && x[prefix] == y[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(x)-prefix && suffix < len(y)-prefix && x[len(x)-1-suffix] == y[len(y)-1-suffix] {
+		suffix++
+	}
+	head, tail := x[:prefix], x[len(x)-suffix:]
+	x, y = x[prefix:len(x)-suffix], y[prefix:len(y)-suffix]
+
+	type edit struct {
+		kind byte // ' ', '-', '+'
+		text string
+	}
+	var edits []edit
+	for _, l := range head {
+		edits = append(edits, edit{' ', l})
+	}
+	if len(x)*len(y) > maxDiffCells {
+		// Too large to align: show the region as replaced as a whole.
+		for _, l := range x {
+			edits = append(edits, edit{'-', l})
+		}
+		for _, l := range y {
+			edits = append(edits, edit{'+', l})
+		}
+		x, y = nil, nil
+	}
 
 	// Longest common subsequence table, filled from the end so that the
 	// walk below runs forward.
@@ -124,11 +160,6 @@ func unifiedDiff(a, b string, context int) []string {
 		}
 	}
 
-	type edit struct {
-		kind byte // ' ', '-', '+'
-		text string
-	}
-	var edits []edit
 	i, j := 0, 0
 	for i < len(x) || j < len(y) {
 		switch {
@@ -143,6 +174,10 @@ func unifiedDiff(a, b string, context int) []string {
 			edits = append(edits, edit{'+', y[j]})
 			j++
 		}
+	}
+
+	for _, l := range tail {
+		edits = append(edits, edit{' ', l})
 	}
 
 	// Keep only the lines within reach of a change.

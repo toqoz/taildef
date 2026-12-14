@@ -2,6 +2,7 @@ package plan
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -121,5 +122,26 @@ func TestUnifiedDiff(t *testing.T) {
 	}
 	if d := unifiedDiff(a, a, 3); len(d) != 0 {
 		t.Errorf("diff of equal inputs = %q", d)
+	}
+}
+
+func TestUnifiedDiffOfLargeInputsIsBounded(t *testing.T) {
+	lines := func(n int, prefix string) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString(prefix + strconv.Itoa(i) + "\n")
+		}
+		return b.String()
+	}
+	// A small edit in a large file aligns only the changed region.
+	big := lines(50000, "line ")
+	got := unifiedDiff(big, strings.Replace(big, "line 25000\n", "changed\n", 1), 1)
+	want := []string{"  line 24999", "- line 25000", "+ changed", "  line 25001"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("diff = %q, want %q", got, want)
+	}
+	// Two unrelated large files are shown as replaced, without a table.
+	if got := unifiedDiff(lines(5000, "a "), lines(5000, "b "), 0); len(got) != 10000 {
+		t.Errorf("diff has %d lines, want 10000", len(got))
 	}
 }
