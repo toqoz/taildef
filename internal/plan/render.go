@@ -206,10 +206,15 @@ func unifiedDiff(a, b string, context int) []string {
 	return out
 }
 
+// splitLines splits s into lines. A last line without a newline is marked,
+// so that two texts that differ only there do not produce an empty diff.
 func splitLines(s string) []string {
-	s = strings.TrimSuffix(s, "\n")
 	if s == "" {
 		return nil
 	}
-	return strings.Split(s, "\n")
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	if !strings.HasSuffix(s, "\n") {
+		lines[len(lines)-1] += " (no newline at end of file)"
+	}
+	return lines
 }

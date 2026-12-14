@@ -120,6 +120,10 @@ func TestUnifiedDiff(t *testing.T) {
 	if got != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
 	}
+	// A missing final newline is a visible difference.
+	if d := strings.Join(unifiedDiff("{}\n", "{}", 0), "\n"); d != "- {}\n+ {} (no newline at end of file)" {
+		t.Errorf("diff of a removed final newline = %q", d)
+	}
 	if d := unifiedDiff(a, a, 3); len(d) != 0 {
 		t.Errorf("diff of equal inputs = %q", d)
 	}
