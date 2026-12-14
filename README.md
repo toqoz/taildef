@@ -200,3 +200,7 @@ go test ./...
 ```
 
 The tests run the real CLI and API client against an in-memory fake of the Tailscale API. No test contacts a real tailnet.
+
+## License
+
+[BSD 3-Clause](LICENSE)
