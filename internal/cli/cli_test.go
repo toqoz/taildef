@@ -668,3 +668,19 @@ func TestPolicyIsComparedAsTheServerStoresIt(t *testing.T) {
 	e.edit("policy.hujson", "\"dst\": [", "/* why */ \"dst\": [")
 	e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
 }
+
+func TestSettingsTheCredentialsMayNotReadAreNotInvented(t *testing.T) {
+	e := newEnv(t)
+	// As for credentials without the policy file scope: neither of the two
+	// keys comes back, so the link is unknown, not empty.
+	delete(e.server.Settings, "aclsExternallyManagedOn")
+	out := e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "settings")
+	wantContains(t, out, "no value for settings.aclsExternallyManagedOn", "no value for settings.aclsExternalLink")
+	data, err := os.ReadFile(e.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "aclsExternalLink") {
+		t.Errorf("an unreadable setting was imported as empty:\n%s", data)
+	}
+}

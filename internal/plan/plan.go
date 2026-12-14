@@ -203,7 +203,7 @@ func diffSetting[T comparable](op *SettingsUpdate, name string, want, have *T, p
 	switch {
 	case want == nil:
 	case have == nil:
-		return fmt.Errorf("settings.%s: current value is unknown", name)
+		return fmt.Errorf("settings.%s: current value is unknown; the API returns only the settings the credentials may read", name)
 	case *want != *have:
 		*patch = want
 		op.Changes = append(op.Changes, FieldChange{Name: name, Old: fmt.Sprint(*have), New: fmt.Sprint(*want)})

@@ -469,7 +469,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		fmt.Fprintf(a.Stdout, "wrote %s\n", path)
 	}
 	for _, key := range omitted {
-		fmt.Fprintf(a.Stdout, "note: the API returned no value for %s; it is not in the configuration and stays unmanaged\n", key)
+		fmt.Fprintf(a.Stdout, "note: the API returned no value for %s, which can mean that the credentials may not read it; it is not in the configuration and stays unmanaged\n", key)
 	}
 	return ExitOK, nil
 }

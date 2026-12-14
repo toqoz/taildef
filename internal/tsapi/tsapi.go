@@ -124,10 +124,13 @@ func (a *api) Settings(ctx context.Context) (tailnet.Settings, error) {
 	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &s); err != nil {
 		return tailnet.Settings{}, err
 	}
-	// The API leaves this key out while no link is set, so here an absent
-	// key is a known value. Without it the link could never be set, because
-	// a setting with an unknown current value is not planned.
-	if s.ACLsExternalLink == nil {
+	// The API returns only the settings the credentials may read, and it
+	// also leaves the link out while no link is set. The two cases are told
+	// apart by aclsExternallyManagedOn, which the same scope reads: if that
+	// one is present, a missing link is an empty link. Without this the
+	// link could never be set, because a setting with an unknown current
+	// value is not planned.
+	if s.ACLsExternalLink == nil && s.ACLsExternallyManagedOn != nil {
 		s.ACLsExternalLink = new(string)
 	}
 	return s, nil
