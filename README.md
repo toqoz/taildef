@@ -125,9 +125,9 @@ services:
       - tag:web
 ```
 
-A configuration file needs `version`, `tailnet`, and at least one section. `prune` is optional. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
+A configuration file needs `version`, `tailnet`, and at least one section. A `settings`, `dns`, or `contacts` section without keys does not count. `prune` is optional. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
 
-The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, and `null` values.
+The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, `null` values, and numbers with a fraction.
 
 ### Omitted keys are not managed
 

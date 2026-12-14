@@ -109,7 +109,7 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// checkNodes rejects aliases, nulls, and mapping keys that are not distinct
+// checkNodes rejects aliases, nulls, fractions, and mapping keys that are not distinct
 // plain strings. An explicit null is ambiguous between "unmanaged" and
 // "empty". A key with another type, such as !!binary, can decode to the same
 // string as its neighbor and silently replace it.
@@ -117,6 +117,9 @@ func checkNodes(n *yaml.Node) error {
 	switch {
 	case n.Kind == yaml.AliasNode:
 		return fmt.Errorf("line %d: aliases are not supported", n.Line)
+	case n.Kind == yaml.ScalarNode && n.Tag == "!!float":
+		// No key takes a fraction, and decoding would cut it off silently.
+		return fmt.Errorf("line %d: %s is not a whole number; quote it if it is text", n.Line, n.Value)
 	case n.Kind == yaml.ScalarNode && n.Tag == "!!null":
 		return fmt.Errorf("line %d: null is not allowed; omit the key to leave it unmanaged", n.Line)
 	case n.Kind == yaml.MappingNode:
@@ -154,9 +157,13 @@ func (c *Config) validate() error {
 	if err := tailnet.CheckName(c.Tailnet); err != nil {
 		fail("tailnet: %v", err)
 	}
-	// Without a section nothing is read, so not even a wrong tailnet name
-	// would be noticed, and every plan would report a match.
-	if c.Policy == nil && c.Settings == nil && c.DNS == nil && c.Contacts == nil && c.Services == nil {
+	// Without a managed key nothing is compared, and for dns nothing is even
+	// read, so a wrong tailnet name would go unnoticed and every plan would
+	// report a match. A section without keys counts as absent here.
+	if c.Policy == nil && c.Services == nil &&
+		(c.Settings == nil || *c.Settings == tailnet.Settings{}) &&
+		(c.DNS == nil || *c.DNS == tailnet.DNS{}) &&
+		(c.Contacts == nil || *c.Contacts == tailnet.Contacts{}) {
 		fail("the file manages nothing: add at least one of policy, settings, dns, contacts, services")
 	}
 	for i, name := range c.Prune {
