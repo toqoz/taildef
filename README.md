@@ -2,6 +2,8 @@
 
 Declarative tailnet management without state files.
 
+> **Status: pre-release.** The test suite runs against an in-memory fake of the Tailscale API. The behavior described here has not yet been confirmed against the real API. Try it on a tailnet you can afford to break, and read every plan before applying it.
+
 taildef keeps the tailnet-wide configuration of a [Tailscale](https://tailscale.com) network in Git. The desired state lives in a YAML file and a policy file. The current state lives in Tailscale. `plan` and `apply` compare the two directly on every run, so there is no state file, no lock database, and no daemon.
 
 ```console
@@ -40,6 +42,8 @@ Devices are the main reason for this line. They join and leave on their own, out
 
 ## Install
 
+Requires Go 1.26 or newer.
+
 ```sh
 go install github.com/toqoz/taildef/cmd/taildef@latest
 ```
@@ -53,7 +57,9 @@ export TAILSCALE_API_KEY=tskey-api-...
 taildef import --tailnet example.com --out .
 ```
 
-This writes `tailnet.yaml` and `policy.hujson`. A plan right after an import is empty:
+This writes `tailnet.yaml` and `policy.hujson`. The import reads every section and writes nothing if one of them cannot be read. If your credentials do not cover everything, start smaller, for example with `--sections policy,dns`.
+
+A plan right after an import is expected to be empty:
 
 ```sh
 taildef plan
@@ -128,7 +134,7 @@ Setting `aclsExternallyManagedOn: true` marks the policy file as externally mana
 
 ### Services
 
-A service is identified by its `svc:<name>`. taildef manages `ports`, `tags` and `comment`. The assigned addresses and other fields are preserved: an update writes the service back as it was read, with the managed fields replaced. If any part of a service changes while `apply` waits for confirmation, the apply stops instead of writing back a stale copy.
+A service is identified by its `svc:<name>`. taildef manages `ports`, `tags` and `comment`. An update writes the service back as it was read, with the managed fields replaced. That keeps the name, display name, assigned addresses and annotations. A field the API might add that this version does not know is not carried over. If any part of a service changes while `apply` waits for confirmation, the apply stops instead of writing back a stale copy.
 
 Since nothing is stored between runs, ownership is recorded on the service itself. Every service taildef creates or updates gets the annotation `taildef/managed: "true"`.
 
@@ -174,7 +180,7 @@ Set one of:
 
 taildef only reads what the configuration manages: whole sections, and within `dns` the individual keys. Credentials need access to that and nothing else. It never needs access to devices.
 
-In CI, run `plan` for pull requests with read-only credentials, and give write credentials only to the job that applies the default branch.
+In CI, give write credentials only to the job that applies the default branch, and never to code from an untrusted pull request. Two things to know before running `plan` on pull requests: a plan with a changed policy asks the API to validate it, which the credentials must allow, and the plan prints the policy diff and other tailnet settings into the job log, which is public on a public repository.
 
 ## Concurrency and failures
 
