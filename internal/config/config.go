@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -99,7 +100,9 @@ func Parse(data []byte) (*Config, error) {
 	var cfg Config
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
+	if err := dec.Decode(&cfg); errors.Is(err, io.EOF) {
+		return nil, errors.New("the file is empty")
+	} else if err != nil {
 		return nil, err
 	}
 	// A second document would be ignored, and with it whatever the author
@@ -239,7 +242,8 @@ func (c *Config) validate() error {
 		checkList("nameservers", d.Nameservers)
 		checkList("searchPaths", d.SearchPaths)
 		if d.SplitDNS != nil {
-			for domain, servers := range *d.SplitDNS {
+			for _, domain := range slices.Sorted(maps.Keys(*d.SplitDNS)) {
+				servers := (*d.SplitDNS)[domain]
 				if domain == "" {
 					fail("dns.splitDNS: domain must not be empty")
 				}
@@ -250,14 +254,20 @@ func (c *Config) validate() error {
 		}
 	}
 	if ct := c.Contacts; ct != nil {
-		for name, email := range map[string]*string{"account": ct.Account, "support": ct.Support, "security": ct.Security} {
-			if email != nil && !strings.Contains(*email, "@") {
-				fail("contacts.%s: must be an email address", name)
+		for _, c := range []struct {
+			name  string
+			email *string
+		}{{"account", ct.Account}, {"support", ct.Support}, {"security", ct.Security}} {
+			if c.email != nil && !strings.Contains(*c.email, "@") {
+				fail("contacts.%s: must be an email address", c.name)
 			}
 		}
 	}
 	if c.Services != nil {
-		for name, spec := range *c.Services {
+		// Maps are walked in key order, so that the same file always gives
+		// the same errors in the same order.
+		for _, name := range slices.Sorted(maps.Keys(*c.Services)) {
+			spec := (*c.Services)[name]
 			if !strings.HasPrefix(name, "svc:") || name == "svc:" {
 				fail("services[%q]: name must have the form svc:<name>", name)
 			}

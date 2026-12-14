@@ -47,6 +47,19 @@ func TestParseReadsUnquotedScalarsAsTheTextWritten(t *testing.T) {
 	}
 }
 
+func TestParseReportsErrorsInAStableOrder(t *testing.T) {
+	in := []byte("version: 1\ntailnet: example.com\ncontacts: {account: a, support: b, security: c}\nservices: {z: {}, y: {}, x: {}}\ndns:\n  splitDNS: {c.example.com: [], b.example.com: [], a.example.com: []}\n")
+	_, first := Parse(in)
+	if first == nil {
+		t.Fatal("no error")
+	}
+	for range 20 {
+		if _, err := Parse(in); err.Error() != first.Error() {
+			t.Fatalf("the errors changed between runs:\n%v\n\n%v", first, err)
+		}
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	const head = "version: 1\ntailnet: example.com\n"
 	for name, tc := range map[string]struct{ in, want string }{
@@ -56,6 +69,8 @@ func TestParseRejects(t *testing.T) {
 		"null section":       {head + "dns:\n", "null is not allowed"},
 		"null field":         {head + "dns:\n  searchPaths: ~\n", "null is not allowed"},
 		"null service":       {head + "services:\n  svc:web:\n", "null is not allowed"},
+		"empty file":         {"", "the file is empty"},
+		"only a comment":     {"# nothing yet\n", "the file is empty"},
 		"nothing managed":    {head, "the file manages nothing"},
 		"prune unknown":      {head + "prune: [dns]\nservices: {}\n", "unknown collection"},
 		"prune twice":        {head + "prune: [services, services]\nservices: {}\n", "listed twice"},
