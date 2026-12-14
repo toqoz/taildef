@@ -630,3 +630,17 @@ func TestPlanShowsAReplacedOwnershipValue(t *testing.T) {
 	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
 	wantContains(t, out, `taildef/managed: "false" -> "true"`)
 }
+
+func TestImportWritesEmptyServiceFieldsExplicitly(t *testing.T) {
+	e := newEnv(t)
+	e.server.Services["svc:bare"] = faketailscale.Service{Name: "svc:bare"}
+	e.importAll()
+	data, err := os.ReadFile(e.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Empty must be written as empty, not left out: an absent key would
+	// leave the field unmanaged.
+	wantContains(t, string(data), "svc:bare:\n    ports: []\n    tags: []\n    comment: \"\"\n")
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+}

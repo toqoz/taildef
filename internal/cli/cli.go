@@ -409,8 +409,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		}
 		specs := map[string]tailnet.ServiceSpec{}
 		for _, s := range list {
-			ports, tags, comment := orEmpty(s.Ports), orEmpty(s.Tags), s.Comment
-			specs[s.Name] = tailnet.ServiceSpec{Ports: &ports, Tags: &tags, Comment: &comment}
+			specs[s.Name] = tailnet.ServiceSpec{Ports: &s.Ports, Tags: &s.Tags, Comment: &s.Comment}
 		}
 		cfg.Services = &specs
 	}
@@ -472,11 +471,4 @@ func writeNew(path string, data []byte) error {
 		os.Remove(path)
 	}
 	return err
-}
-
-func orEmpty(v []string) []string {
-	if v == nil {
-		return []string{}
-	}
-	return v
 }
