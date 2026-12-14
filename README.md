@@ -110,11 +110,13 @@ dns:
 
 Lists and maps are managed as a whole. Declaring `splitDNS` removes the domains that are not listed in it.
 
+Settings can depend on each other on the server. Changing `nameservers`, for example, may change MagicDNS. `apply` reads the result back at the end: if a managed key ended up different it fails and the next run corrects it. A key you do not manage is not watched.
+
 Unknown keys, duplicate keys and explicit `null` values are errors. The file must contain a single YAML document.
 
 ### Policy
 
-`policy` is the path of the policy file, relative to the configuration file. The whole file is managed and is sent as written, comments included. Differences in whitespace alone are not a change.
+`policy` is the path of the policy file, relative to the configuration file. The whole file is managed and is sent as written, comments included. Whitespace between tokens and trailing commas are ignored when comparing; comments are not.
 
 Before a changed policy is written, the API validates it and runs its `tests` and `sshTests`. If validation fails, nothing is applied, including changes to other sections.
 
@@ -135,7 +137,7 @@ Since nothing is stored between runs, ownership is recorded on the service itsel
 - An undeclared service with the mark is deleted.
 - An undeclared service without the mark is reported in the plan and left alone.
 
-A service that was only imported is therefore never deleted by taildef. Delete it by hand once, or change it through taildef first.
+`import` does not add the mark. A service that had no mark is therefore not deleted just because it was imported and later removed from the file. Delete it by hand once, or change it through taildef first.
 
 Renaming is not supported: a new name is a new service.
 
