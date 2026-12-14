@@ -253,6 +253,29 @@ func TestApplyIgnoresReorderedServiceSetsDuringConfirmation(t *testing.T) {
 	wantContains(t, out.String(), "applied  services")
 }
 
+func TestApplyIgnoresAnUnmanagedSplitDNSDomainChangedDuringConfirmation(t *testing.T) {
+	e := newEnv(t)
+	e.server.SplitDNS["other.example.com"] = []string{"10.9.9.9"}
+	config := "version: 1\ntailnet: example.com\ndns:\n  splitDNS:\n    corp.example.com:\n      - 10.0.0.54\n"
+	if err := os.WriteFile(e.config(), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Someone changes a domain that the file does not declare.
+	stdin := readerFunc(func(p []byte) (int, error) {
+		e.server.SplitDNS["other.example.com"] = []string{"10.8.8.8"}
+		return copy(p, "yes\n"), nil
+	})
+	var out bytes.Buffer
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitOK {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitOK, out.String())
+	}
+	e.wantWrites(`PATCH /dns/split-dns {"corp.example.com":["10.0.0.54"]}`)
+}
+
 func TestFailedConfirmationReadAppliesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()

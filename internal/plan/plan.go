@@ -79,7 +79,7 @@ type (
 	NameserversUpdate struct{ Old, New []string }
 	SearchPathsUpdate struct{ Old, New []string }
 	// SplitDNSUpdate sets the domains in Patch. A nil list removes the
-	// domain.
+	// domain. Old holds the previous nameservers of those domains.
 	SplitDNSUpdate struct {
 		Old   map[string][]string
 		Patch map[string][]string
@@ -264,7 +264,16 @@ func diffDNS(want, have tailnet.DNS, prune bool) []Op {
 			}
 		}
 		if len(patch) > 0 {
-			ops = append(ops, SplitDNSUpdate{Old: current, Patch: patch})
+			// Old holds only the domains the patch touches. A domain the
+			// file does not manage can then change without making this
+			// operation differ from the one that was approved.
+			old := map[string][]string{}
+			for domain := range patch {
+				if cur, ok := current[domain]; ok {
+					old[domain] = cur
+				}
+			}
+			ops = append(ops, SplitDNSUpdate{Old: old, Patch: patch})
 		}
 	}
 	return ops
