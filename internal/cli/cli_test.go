@@ -210,10 +210,9 @@ func TestApplyStopsWhenTheTailnetChangesDuringConfirmation(t *testing.T) {
 	e.importAll()
 	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
 
-	// Someone changes a managed value while the prompt is open.
-	// Even a change that only adds a note to the plan counts.
+	// Someone changes another managed value while the prompt is open.
 	stdin := readerFunc(func(p []byte) (int, error) {
-		e.server.Services["svc:new"] = faketailscale.Service{Name: "svc:new"}
+		e.server.Settings["httpsEnabled"] = false
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
@@ -362,12 +361,13 @@ func TestDNSListsAndSplitDNS(t *testing.T) {
 	e.edit("tailnet.yaml", "- 1.1.1.1", "- 8.8.8.8\n    - 1.1.1.1")
 	e.edit("tailnet.yaml", "searchPaths: []", "searchPaths:\n    - b.example.com\n    - a.example.com")
 	e.edit("tailnet.yaml", "corp.example.com:\n      - 10.0.0.53", "lab.example.com:\n      - 10.0.1.53")
+	e.edit("tailnet.yaml", "dns:", "prune: [splitDNS]\ndns:")
 
 	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
 	wantContains(t, out,
 		`["1.1.1.1"] -> ["8.8.8.8","1.1.1.1"]`,
 		`[] -> ["b.example.com","a.example.com"]`,
-		`- corp.example.com: ["10.0.0.53"]`,
+		`- corp.example.com: ["10.0.0.53"] (not declared)`,
 		`+ lab.example.com: ["10.0.1.53"]`,
 	)
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
@@ -396,46 +396,30 @@ func TestServices(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
 
-	// Creating a service marks it as owned.
 	e.edit("tailnet.yaml", "services:", "services:\n  svc:db:\n    ports:\n      - tcp:5432")
 	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, `+ services["svc:db"]`, `taildef/managed: (unset) -> "true"`)
+	wantContains(t, out, `+ services["svc:db"]`)
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
-	e.wantWrites(`PUT /vip-services/svc:db {"name":"svc:db","annotations":{"taildef/managed":"true"},"ports":["tcp:5432"]}`)
+	e.wantWrites(`PUT /vip-services/svc:db {"name":"svc:db","ports":["tcp:5432"]}`)
 
 	// Updating keeps what taildef does not manage, such as the addresses.
-	// The first update of an imported service also takes ownership, and
-	// the plan says so.
 	e.server.Writes = nil
 	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
-	out = e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, `taildef/managed: (unset) -> "true"`)
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
+	e.wantWrites(`PUT /vip-services/svc:web {"name":"svc:web","addrs":["100.100.0.1","fd7a::1"],"ports":["tcp:443","tcp:80"],"tags":["tag:web"]}`)
 
-	// A later update of the same service does not announce it again.
-	e.edit("tailnet.yaml", "      - tcp:80\n", "")
-	out = e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	if strings.Contains(out, "taildef/managed") {
-		t.Errorf("ownership was announced for a service that is already owned:\n%s", out)
-	}
-	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
-	e.wantWrites(`PUT /vip-services/svc:web {"name":"svc:web","addrs":["100.100.0.1","fd7a::1"],"annotations":{"taildef/managed":"true"},"ports":["tcp:443","tcp:80"],"tags":["tag:web"]}`)
-
-	// A service created elsewhere is reported and left alone.
+	// A service the file does not declare is left alone, whoever made it.
 	e.server.Services["svc:other"] = faketailscale.Service{Name: "svc:other", Ports: []string{"tcp:22"}}
-	out = e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
-	wantContains(t, out, `note: services["svc:other"] exists but is not declared`)
-
-	// Removing an owned service from the configuration deletes it.
-	e.server.Writes = nil
 	e.edit("tailnet.yaml", "  svc:db:\n    ports:\n      - tcp:5432\n", "")
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+
+	// With prune, the file is the whole set.
+	e.server.Writes = nil
+	e.edit("tailnet.yaml", "services:", "prune: [services]\nservices:")
 	out = e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, `- services["svc:db"]`)
+	wantContains(t, out, `- services["svc:db"] (not declared)`, `- services["svc:other"] (not declared)`)
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
-	e.wantWrites("DELETE /vip-services/svc:db")
-	if _, ok := e.server.Services["svc:other"]; !ok {
-		t.Errorf("an unowned service was deleted")
-	}
+	e.wantWrites("DELETE /vip-services/svc:db", "DELETE /vip-services/svc:other")
 }
 
 func TestRequestsGoToTheNamedTailnetOnly(t *testing.T) {
@@ -611,15 +595,6 @@ func TestImportDoesNotFollowADanglingLink(t *testing.T) {
 	wantContains(t, out, "already exists")
 }
 
-func TestApplyFailsWhenAServiceLosesItsOwnershipMark(t *testing.T) {
-	e := newEnv(t)
-	e.importAll()
-	e.server.DropAnnotations = true
-	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
-	out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config(), "--yes")
-	wantContains(t, out, `services["svc:web"] was stored without the taildef/managed annotation`)
-}
-
 func TestApplyReportSurvivesAFailingStdout(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
@@ -651,15 +626,13 @@ func (w *breakingWriter) Write(p []byte) (int, error) {
 
 func TestServiceEditedDuringConfirmationIsNotDeleted(t *testing.T) {
 	e := newEnv(t)
-	owned := map[string]string{tailnet.ManagedAnnotation: tailnet.ManagedAnnotationValue}
-	e.server.Services["svc:web"] = faketailscale.Service{Name: "svc:web", Ports: []string{"tcp:443"}, Annotations: owned}
-	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\nservices: {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\nprune: [services]\nservices: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	// Someone starts using the service again while the prompt is open.
 	stdin := readerFunc(func(p []byte) (int, error) {
-		e.server.Services["svc:web"] = faketailscale.Service{Name: "svc:web", Ports: []string{"tcp:443", "tcp:8443"}, Annotations: owned}
+		e.server.Services["svc:web"] = faketailscale.Service{Name: "svc:web", Ports: []string{"tcp:443", "tcp:8443"}}
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
@@ -671,17 +644,6 @@ func TestServiceEditedDuringConfirmationIsNotDeleted(t *testing.T) {
 	}
 	wantContains(t, out.String(), `- services["svc:web"]`, `ports: ["tcp:443"]`, "changed since the plan was shown")
 	e.wantWrites()
-}
-
-func TestPlanShowsAReplacedOwnershipValue(t *testing.T) {
-	e := newEnv(t)
-	e.importAll()
-	web := e.server.Services["svc:web"]
-	web.Annotations = map[string]string{tailnet.ManagedAnnotation: "false"}
-	e.server.Services["svc:web"] = web
-	e.edit("tailnet.yaml", "- tcp:443", "- tcp:8443")
-	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, `taildef/managed: "false" -> "true"`)
 }
 
 func TestImportWritesEmptyServiceFieldsExplicitly(t *testing.T) {

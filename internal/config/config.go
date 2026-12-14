@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tailscale/hujson"
@@ -19,10 +20,24 @@ import (
 // Version is the only supported configuration version.
 const Version = 1
 
+// The collections that can be listed under prune.
+const (
+	PruneServices = "services"
+	PruneSplitDNS = "splitDNS"
+)
+
+// Prunes reports whether undeclared entries of the collection are deleted.
+func (c *Config) Prunes(collection string) bool {
+	return slices.Contains(c.Prune, collection)
+}
+
 // Config is the desired state of one tailnet. A nil section is unmanaged.
 type Config struct {
 	Version int    `yaml:"version"`
 	Tailnet string `yaml:"tailnet"`
+	// Prune lists the collections in which entries that the file does not
+	// declare are deleted. Elsewhere such entries are left alone.
+	Prune []string `yaml:"prune,omitempty"`
 	// Policy is the path of the policy file, relative to the configuration
 	// file. When set, the whole policy file is managed.
 	Policy   *string                         `yaml:"policy,omitempty"`
@@ -143,6 +158,18 @@ func (c *Config) validate() error {
 	// would be noticed, and every plan would report a match.
 	if c.Policy == nil && c.Settings == nil && c.DNS == nil && c.Contacts == nil && c.Services == nil {
 		fail("the file manages nothing: add at least one of policy, settings, dns, contacts, services")
+	}
+	for i, name := range c.Prune {
+		switch {
+		case slices.Contains(c.Prune[:i], name):
+			fail("prune: %q is listed twice", name)
+		case name == PruneServices && c.Services == nil:
+			fail("prune: %q needs a services section to compare against", name)
+		case name == PruneSplitDNS && (c.DNS == nil || c.DNS.SplitDNS == nil):
+			fail("prune: %q needs dns.splitDNS to compare against", name)
+		case name != PruneServices && name != PruneSplitDNS:
+			fail("prune: unknown collection %q; valid collections are %s, %s", name, PruneServices, PruneSplitDNS)
+		}
 	}
 	if c.Policy != nil && *c.Policy == "" {
 		fail("policy: must not be empty")

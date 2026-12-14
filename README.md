@@ -125,7 +125,7 @@ services:
       - tag:web
 ```
 
-A configuration file needs `version`, `tailnet`, and at least one section. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
+A configuration file needs `version`, `tailnet`, and at least one section. `prune` is optional. `version` is `1`. Every request names the tailnet from `tailnet`, so the API rejects credentials that belong to a different tailnet.
 
 The file must contain one YAML document. taildef rejects unknown keys, duplicate keys, keys that are not plain strings, aliases, and `null` values.
 
@@ -139,7 +139,21 @@ dns:
   # nameservers is absent: taildef keeps the current nameservers
 ```
 
-taildef manages a list or a map as a whole. The rule about absent keys applies to the keys of the configuration file, not to the entries of a list or a map. If the file contains `splitDNS`, taildef removes every split DNS domain that `splitDNS` does not list.
+taildef manages a list as a whole. If the file contains `nameservers`, `searchPaths`, the nameservers of a split DNS domain, or the `ports` or `tags` of a service, the tailnet gets exactly the entries that the list contains.
+
+### `prune`
+
+`services` and `dns.splitDNS` are maps from a name to an entry. taildef creates and updates the entries that the file declares. By default, taildef leaves alone a service or a split DNS domain that the file does not declare. Removing an entry from the file therefore does not delete it from the tailnet.
+
+To make the file the complete set, list the map under `prune`:
+
+```yaml
+prune: [services, splitDNS]
+```
+
+For each map in `prune`, taildef deletes every entry that the file does not declare. The plan shows each such deletion with `(not declared)`. taildef cannot tell who created an entry, so `prune` also deletes entries that another tool or another configuration file created. Do not prune a map that something else writes to.
+
+A map in `prune` must be present in the file. To delete every service, write `services: {}` and prune `services`.
 
 The server can change one value when taildef writes another. For example, a change to `nameservers` can change MagicDNS. At the end of an apply, taildef reads the tailnet again. If a managed key differs from the file, the apply fails, and the next `taildef apply` plans the remaining difference. taildef does not check keys that you do not manage.
 
@@ -179,7 +193,7 @@ Runs against a real tailnet read and compared every key in this table. For the t
 | `magicDNS` | `true` or `false` |
 | `nameservers` | The global nameservers, in order |
 | `searchPaths` | The search paths, in order |
-| `splitDNS` | A map from a domain to the nameservers for that domain, in order |
+| `splitDNS` | A map from a domain to the nameservers for that domain, in order. taildef removes an undeclared domain only if `prune` lists `splitDNS`. |
 
 ### `contacts`
 
@@ -191,20 +205,7 @@ The keys are `account`, `support`, and `security`. Each value is an email addres
 
 To update a service, taildef writes back the service as it read it, with the managed keys replaced. The update keeps the name, display name, assigned addresses, and annotations. The update does not keep a field that this version of taildef does not know. If any part of the service changes while `taildef apply` waits for confirmation, the apply stops and writes nothing.
 
-taildef stores nothing between runs, so it records ownership on the service itself. Each service that taildef creates or updates gets the annotation `taildef/managed: "true"`. This document calls that annotation the mark.
-
-If the configuration file has a `services` section, taildef treats each service as follows:
-
-| Service | Action |
-|---|---|
-| Declared, and differs from the file | taildef creates or updates the service and adds the mark. When a service gets the mark, the plan shows the line `taildef/managed: (unset) -> "true"`. |
-| Declared, and matches the file | None. A service with the mark keeps it, and a service without the mark does not get it. |
-| Not declared, with the mark | taildef deletes the service. |
-| Not declared, without the mark | None. The plan prints a note about the service. |
-
-If the configuration file has no `services` section, taildef does not change services and prints no notes about them. To delete the last service that has the mark, keep the section as `services: {}`.
-
-`taildef import` does not add the mark. If you import a service without the mark and later remove it from the file, taildef does not delete it.
+taildef deletes a service only if `prune` lists `services` and the file does not declare the service. See [`prune`](#prune).
 
 taildef cannot rename a service. A new name is a new service.
 

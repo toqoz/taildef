@@ -156,7 +156,7 @@ func (a App) prepare(ctx context.Context, file string) (*config.Config, tailnet.
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
-	p, _, err := build(ctx, api, cfg)
+	p, err := build(ctx, api, cfg)
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
@@ -170,14 +170,13 @@ func (a App) prepare(ctx context.Context, file string) (*config.Config, tailnet.
 	return cfg, api, p, nil
 }
 
-// build reads the current state and returns it with the plan it leads to.
-func build(ctx context.Context, api tailnet.API, cfg *config.Config) (plan.Plan, plan.State, error) {
+// build reads the current state and returns the plan it leads to.
+func build(ctx context.Context, api tailnet.API, cfg *config.Config) (plan.Plan, error) {
 	state, err := plan.Read(ctx, api, cfg)
 	if err != nil {
-		return plan.Plan{}, plan.State{}, err
+		return plan.Plan{}, err
 	}
-	p, err := plan.Build(cfg, state)
-	return p, state, err
+	return plan.Build(cfg, state)
 }
 
 func (a App) runPlan(ctx context.Context, args []string) (int, error) {
@@ -233,7 +232,7 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 		// The plan was approved against a state that may be stale by now.
 		// Only the policy file has a conditional write, so the rest is
 		// compared again and a moved target is sent back for review.
-		latest, _, err := build(ctx, api, cfg)
+		latest, err := build(ctx, api, cfg)
 		if err != nil {
 			return ExitError, err
 		}
@@ -262,7 +261,7 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 	}
 
 	// Reading back proves the result instead of trusting the responses.
-	after, state, err := build(ctx, api, cfg)
+	after, err := build(ctx, api, cfg)
 	if err != nil {
 		return ExitError, fmt.Errorf("applied, but the result could not be verified: %w", err)
 	}
@@ -272,29 +271,8 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 		a.report("\nStill different after apply:\n" + still.String())
 		return ExitError, errors.New("the tailnet does not match the configuration after apply")
 	}
-	if err := verifyOwnership(p.Ops, state); err != nil {
-		return ExitError, err
-	}
 	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", p.Changes()))
 	return ExitOK, nil
-}
-
-// verifyOwnership checks that the services this run wrote carry the mark
-// that lets a later run delete them. Comparing the plan cannot see a missing
-// mark: an unmarked service that matches is not a difference.
-func verifyOwnership(ops []plan.Op, state plan.State) error {
-	marked := map[string]bool{}
-	if state.Services != nil {
-		for _, svc := range *state.Services {
-			marked[svc.Name] = svc.Managed()
-		}
-	}
-	for _, op := range ops {
-		if put, ok := op.(plan.ServicePut); ok && !marked[put.New.Name] {
-			return fmt.Errorf("services[%q] was stored without the %s annotation; taildef will not delete it when it is removed from the configuration", put.New.Name, tailnet.ManagedAnnotation)
-		}
-	}
-	return nil
 }
 
 // report writes what apply did. By now writes have been attempted, so the

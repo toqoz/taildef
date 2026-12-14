@@ -288,7 +288,7 @@ func (a *api) SetContact(ctx context.Context, kind, email string) error {
 func (a *api) Services(ctx context.Context) ([]tailnet.Service, error) {
 	// Read through getField for the same reason as the DNS lists: a
 	// response without the list must not be taken for "no services", which
-	// would let every owned service be planned for deletion.
+	// would plan every declared service as a creation.
 	var list []tsclient.Service
 	if err := a.getField(ctx, "vip-services", "vipServices", &list); err != nil {
 		return nil, err

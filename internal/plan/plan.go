@@ -30,9 +30,6 @@ type State struct {
 // configuration.
 type Plan struct {
 	Ops []Op
-	// Notices are observations that need no operation, such as services
-	// that exist but are neither declared nor owned by taildef.
-	Notices []string
 }
 
 // Empty reports whether the tailnet already matches the configuration.
@@ -143,7 +140,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.DNS == nil {
 			return Plan{}, fmt.Errorf("dns: current state was not read")
 		}
-		p.Ops = append(p.Ops, diffDNS(*cfg.DNS, *state.DNS)...)
+		p.Ops = append(p.Ops, diffDNS(*cfg.DNS, *state.DNS, cfg.Prunes(config.PruneSplitDNS))...)
 	}
 
 	if cfg.Contacts != nil {
@@ -169,9 +166,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.Services == nil {
 			return Plan{}, fmt.Errorf("services: current state was not read")
 		}
-		ops, notices := diffServices(*cfg.Services, *state.Services)
-		p.Ops = append(p.Ops, ops...)
-		p.Notices = append(p.Notices, notices...)
+		p.Ops = append(p.Ops, diffServices(*cfg.Services, *state.Services, cfg.Prunes(config.PruneServices))...)
 	}
 
 	return p, nil
@@ -238,7 +233,9 @@ func display(v any) string {
 	return fmt.Sprint(v)
 }
 
-func diffDNS(want, have tailnet.DNS) []Op {
+// diffDNS compares the DNS keys that want sets. With prune, split DNS domains
+// that want does not list are removed.
+func diffDNS(want, have tailnet.DNS, prune bool) []Op {
 	var ops []Op
 	// Nameservers go before MagicDNS, which depends on them.
 	if want.Nameservers != nil && !slices.Equal(*want.Nameservers, deref(have.Nameservers)) {
@@ -263,7 +260,7 @@ func diffDNS(want, have tailnet.DNS) []Op {
 			}
 		}
 		for domain := range current {
-			if _, ok := (*want.SplitDNS)[domain]; !ok {
+			if _, ok := (*want.SplitDNS)[domain]; !ok && prune {
 				patch[domain] = nil
 			}
 		}
@@ -274,9 +271,10 @@ func diffDNS(want, have tailnet.DNS) []Op {
 	return ops
 }
 
-func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service) ([]Op, []string) {
-	var puts, deletes []Op
-	var notices []string
+// diffServices compares the declared services. With prune, services that
+// want does not declare are deleted.
+func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, prune bool) []Op {
+	var ops []Op
 
 	current := map[string]tailnet.Service{}
 	for _, svc := range have {
@@ -302,33 +300,22 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service) (
 		if !changed {
 			continue
 		}
-		// Every write claims the service, so that removing it from the
-		// configuration later deletes it. A declared service that already
-		// matches is left unmarked: claiming it would be a diff of its own.
-		next.Annotations = maps.Clone(cur.Annotations)
-		if next.Annotations == nil {
-			next.Annotations = map[string]string{}
-		}
-		next.Annotations[tailnet.ManagedAnnotation] = tailnet.ManagedAnnotationValue
 		put := ServicePut{New: next}
 		if exists {
 			put.Old = &cur
 		}
-		puts = append(puts, put)
+		ops = append(ops, put)
 	}
 
-	names := slices.Sorted(maps.Keys(current))
-	for _, name := range names {
-		if _, declared := want[name]; declared {
-			continue
-		}
-		if current[name].Managed() {
-			deletes = append(deletes, ServiceDelete{Old: current[name]})
-		} else {
-			notices = append(notices, fmt.Sprintf("services[%q] exists but is not declared and was not written by taildef; it is left alone", name))
+	if !prune {
+		return ops
+	}
+	for _, name := range slices.Sorted(maps.Keys(current)) {
+		if _, declared := want[name]; !declared {
+			ops = append(ops, ServiceDelete{Old: current[name]})
 		}
 	}
-	return append(puts, deletes...), notices
+	return ops
 }
 
 func sameSet(a, b []string) bool {

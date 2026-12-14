@@ -47,8 +47,6 @@ type Server struct {
 	// EmptyResponses makes the reads listed in it answer with an empty JSON
 	// object, as a response that lost its content would.
 	EmptyResponses []string
-	// DropAnnotations makes service writes discard their annotations.
-	DropAnnotations bool
 	// NullMagicDNS makes the MagicDNS preference read as null.
 	NullMagicDNS bool
 	// Fail maps "METHOD /path/below/the/tailnet" to a status code to return
@@ -300,9 +298,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			svc.Name = name
-			if s.DropAnnotations {
-				svc.Annotations = nil
-			}
 			if len(svc.Addrs) == 0 {
 				svc.Addrs = []string{"100.100.0.99"}
 			}

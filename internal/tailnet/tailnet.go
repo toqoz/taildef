@@ -8,13 +8,6 @@ import (
 	"fmt"
 )
 
-// ManagedAnnotation marks a service that taildef has written. Only marked
-// services are deleted when they disappear from the configuration.
-const (
-	ManagedAnnotation      = "taildef/managed"
-	ManagedAnnotationValue = "true"
-)
-
 // CheckName reports whether name can identify a tailnet in a request. The
 // name becomes a URL path segment, so anything that could address another
 // path is refused, as is "-", which means "whichever tailnet the credentials
@@ -57,7 +50,8 @@ type Settings struct {
 }
 
 // DNS holds tailnet DNS configuration. A nil field is unmanaged. A non-nil
-// list or map is managed as a whole: entries missing from it are removed.
+// list is managed as a whole. Split DNS domains missing from a non-nil map
+// are removed only when the configuration prunes them.
 type DNS struct {
 	MagicDNS    *bool                `yaml:"magicDNS,omitempty"`
 	Nameservers *[]string            `yaml:"nameservers,omitempty"`
@@ -92,11 +86,6 @@ type Service struct {
 	Annotations map[string]string
 	Ports       []string
 	Tags        []string
-}
-
-// Managed reports whether taildef has written this service.
-func (s Service) Managed() bool {
-	return s.Annotations[ManagedAnnotation] == ManagedAnnotationValue
 }
 
 // Policy is the policy file exactly as stored, with the ETag of that version.

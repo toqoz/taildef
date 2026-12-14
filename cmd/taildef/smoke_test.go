@@ -79,13 +79,16 @@ func TestSmoke(t *testing.T) {
 	t.Logf("snapshot of %s: %s", name, snapshot)
 	want(t, 0, "import", "--tailnet", name, "--out", snapshot)
 	snapshotConfig := filepath.Join(snapshot, "tailnet.yaml")
+	// The restore prunes, so that it also removes what a failed run left.
+	restoreConfig := filepath.Join(snapshot, "restore.yaml")
+	write(t, restoreConfig, read(t, snapshotConfig)+"prune: [services, splitDNS]\n")
 
 	t.Cleanup(func() {
 		// The snapshot is the only copy of the original state, so it is
 		// removed only after the tailnet is known to match it again.
-		code, out := run(t, "apply", "--yes", "-f", snapshotConfig)
+		code, out := run(t, "apply", "--yes", "-f", restoreConfig)
 		if code != 0 {
-			t.Errorf("RESTORE FAILED; apply %s by hand\n%s", snapshotConfig, out)
+			t.Errorf("RESTORE FAILED; apply %s by hand\n%s", restoreConfig, out)
 			return
 		}
 		after := t.TempDir()
@@ -151,7 +154,8 @@ func TestSmoke(t *testing.T) {
 		applyAndVerify(t)
 		// Order is kept, one key changes alone, and a domain is replaced.
 		edit(t, config, func(s string) string {
-			return setSection(s, "dns", "dns:\n  magicDNS: false\n  nameservers:\n    - 9.9.9.9\n    - 1.1.1.1\n  searchPaths:\n    - taildef-smoke.example.com\n  splitDNS:\n    taildef-smoke-2.example.com:\n      - 10.0.1.53\n      - 10.0.1.54\n")
+			s = setSection(s, "dns", "dns:\n  magicDNS: false\n  nameservers:\n    - 9.9.9.9\n    - 1.1.1.1\n  searchPaths:\n    - taildef-smoke.example.com\n  splitDNS:\n    taildef-smoke-2.example.com:\n      - 10.0.1.53\n      - 10.0.1.54\n")
+			return strings.Replace(s, "\ndns:", "\nprune: [splitDNS]\ndns:", 1)
 		})
 		out := want(t, 0, "apply", "--yes", "-f", config)
 		contains(t, out, `["1.1.1.1","9.9.9.9"] -> ["9.9.9.9","1.1.1.1"]`, "- taildef-smoke.example.com", "+ taildef-smoke-2.example.com")
@@ -207,14 +211,11 @@ func TestSmoke(t *testing.T) {
 			}
 		}
 		edit(t, config, declare("  "+service+":\n    ports:\n      - tcp:443\n    tags:\n      - "+tag+"\n    comment: created by the taildef smoke test\n"))
-		applyAndVerify(t, `+ services["`+service+`"]`, `taildef/managed: (unset) -> "true"`)
+		applyAndVerify(t, `+ services["`+service+`"]`)
 
 		edit(t, config, declare("  "+service+":\n    ports:\n      - tcp:8443\n      - tcp:443\n    tags:\n      - "+tag+"\n    comment: \"\"\n"))
 		out := want(t, 0, "apply", "--yes", "-f", config)
 		contains(t, out, `["tcp:443"] -> ["tcp:8443","tcp:443"]`)
-		if strings.Contains(out, "taildef/managed") {
-			t.Errorf("ownership was announced again for an owned service:\n%s", out)
-		}
 		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 
 		edit(t, config, func(s string) string {
@@ -224,7 +225,12 @@ func TestSmoke(t *testing.T) {
 			}
 			return s
 		})
-		applyAndVerify(t, `- services["`+service+`"]`)
+		// Without prune, a service removed from the file stays.
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
+		edit(t, config, func(s string) string {
+			return strings.Replace(s, "prune: [splitDNS]", "prune: [splitDNS, services]", 1)
+		})
+		applyAndVerify(t, `- services["`+service+`"] (not declared)`)
 	})
 
 	t.Run("contacts", func(t *testing.T) {
@@ -242,6 +248,8 @@ func TestSmoke(t *testing.T) {
 	t.Run("confirmation prompt", func(t *testing.T) {
 		searchPaths := func(domain string) func(string) string {
 			return func(s string) string {
+				// Without dns.splitDNS there is nothing to prune it against.
+				s = strings.Replace(s, "prune: [splitDNS, services]", "prune: [services]", 1)
 				return setSection(s, "dns", "dns:\n  searchPaths:\n    - "+domain+"\n")
 			}
 		}
@@ -296,7 +304,7 @@ func TestSmoke(t *testing.T) {
 	t.Run("another tailnet is refused", func(t *testing.T) {
 		other := filepath.Join(work, "other.yaml")
 		write(t, other, regexp.MustCompile(`(?m)^tailnet: .*$`).ReplaceAllString(read(t, config), "tailnet: taildef-smoke-does-not-exist.example.com"))
-		want(t, 1, "plan", "-f", other)
+		contains(t, want(t, 1, "plan", "-f", other), "not found")
 	})
 }
 

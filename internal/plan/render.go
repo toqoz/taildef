@@ -7,17 +7,12 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"github.com/toqoz/taildef/internal/tailnet"
 )
 
 // Render writes a human-readable description of the plan.
 func Render(w io.Writer, p Plan) {
 	for _, op := range p.Ops {
 		RenderOp(w, op)
-	}
-	for _, n := range p.Notices {
-		fmt.Fprintf(w, "note: %s\n", n)
 	}
 	if p.Empty() {
 		fmt.Fprintln(w, "No changes. The tailnet matches the configuration.")
@@ -57,7 +52,7 @@ func RenderOp(w io.Writer, op Op) {
 			old, existed := op.Old[domain]
 			switch servers := op.Patch[domain]; {
 			case servers == nil:
-				line("- %s: %s", domain, list(old))
+				line("- %s: %s (not declared)", domain, list(old))
 			case !existed:
 				line("+ %s: %s", domain, list(servers))
 			default:
@@ -73,7 +68,6 @@ func RenderOp(w io.Writer, op Op) {
 			line("ports: %s", list(op.New.Ports))
 			line("tags: %s", list(op.New.Tags))
 			line("comment: %s", quote(op.New.Comment))
-			renderOwnership(w, nil)
 			return
 		}
 		fmt.Fprintf(w, "~ %s\n", op.Target())
@@ -86,31 +80,14 @@ func RenderOp(w io.Writer, op Op) {
 		if op.Old.Comment != op.New.Comment {
 			line("comment: %s -> %s", quote(op.Old.Comment), quote(op.New.Comment))
 		}
-		renderOwnership(w, op.Old.Annotations)
 	case ServiceDelete:
-		fmt.Fprintf(w, "- %s\n", op.Target())
+		fmt.Fprintf(w, "- %s (not declared)\n", op.Target())
 		line("ports: %s", list(op.Old.Ports))
 		line("tags: %s", list(op.Old.Tags))
 		line("comment: %s", quote(op.Old.Comment))
 	default:
 		fmt.Fprintf(w, "? %s\n", op.Target())
 	}
-}
-
-// renderOwnership prints the ownership mark a service write adds, given the
-// annotations the service had. Taking ownership is a change of its own: from
-// then on, removing the service from the configuration deletes it.
-func renderOwnership(w io.Writer, old map[string]string) {
-	previous, had := old[tailnet.ManagedAnnotation]
-	if previous == tailnet.ManagedAnnotationValue {
-		return
-	}
-	from := "(unset)"
-	if had {
-		from = quote(previous)
-	}
-	fmt.Fprintf(w, "    %s: %s -> %s\n", tailnet.ManagedAnnotation, from, quote(tailnet.ManagedAnnotationValue))
-	fmt.Fprintln(w, "      taildef deletes a service with this annotation when the file no longer declares it")
 }
 
 func list(v []string) string {

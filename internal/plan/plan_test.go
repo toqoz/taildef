@@ -73,42 +73,56 @@ func TestBuildListOrder(t *testing.T) {
 	}
 }
 
-func TestBuildServiceOwnership(t *testing.T) {
-	owned := map[string]string{tailnet.ManagedAnnotation: tailnet.ManagedAnnotationValue}
-	state := State{Services: ptr([]tailnet.Service{
-		{Name: "svc:declared", Ports: []string{"tcp:443"}, Annotations: map[string]string{"other": "kept"}},
-		{Name: "svc:owned", Annotations: owned},
-		{Name: "svc:foreign"},
-	})}
-	cfg := &config.Config{Services: ptr(map[string]tailnet.ServiceSpec{
-		"svc:declared": {Ports: ptr([]string{"tcp:8443"})},
-	})}
+func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
+	state := State{
+		DNS: &tailnet.DNS{SplitDNS: ptr(map[string][]string{
+			"kept.example.com":  {"10.0.0.1"},
+			"other.example.com": {"10.0.0.2"},
+		})},
+		Services: ptr([]tailnet.Service{
+			{Name: "svc:declared", Ports: []string{"tcp:443"}, Annotations: map[string]string{"other": "kept"}},
+			{Name: "svc:other"},
+		}),
+	}
+	cfg := &config.Config{
+		DNS: &tailnet.DNS{SplitDNS: ptr(map[string][]string{"kept.example.com": {"10.0.0.1"}})},
+		Services: ptr(map[string]tailnet.ServiceSpec{
+			"svc:declared": {Ports: ptr([]string{"tcp:8443"})},
+		}),
+	}
+
+	// Without prune, what the file does not declare is left alone.
 	p, err := Build(cfg, state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Ops) != 2 {
-		t.Fatalf("ops = %+v, want one update and one delete", p.Ops)
+	if len(p.Ops) != 1 {
+		t.Fatalf("ops = %+v, want only the service update", p.Ops)
 	}
 	put := p.Ops[0].(ServicePut)
-	wantAnnotations := map[string]string{"other": "kept", tailnet.ManagedAnnotation: tailnet.ManagedAnnotationValue}
-	if !reflect.DeepEqual(put.New.Annotations, wantAnnotations) {
-		t.Errorf("annotations = %v, want %v", put.New.Annotations, wantAnnotations)
-	}
-	if (*state.Services)[0].Annotations[tailnet.ManagedAnnotation] != "" {
-		t.Errorf("Build modified its input")
-	}
-	if del := p.Ops[1].(ServiceDelete); del.Old.Name != "svc:owned" {
-		t.Errorf("deleted %q, want only the owned service", del.Old.Name)
-	}
-	if len(p.Notices) != 1 || !strings.Contains(p.Notices[0], "svc:foreign") {
-		t.Errorf("notices = %v, want the foreign service reported", p.Notices)
+	if want := map[string]string{"other": "kept"}; !reflect.DeepEqual(put.New.Annotations, want) {
+		t.Errorf("annotations = %v, want %v written back unchanged", put.New.Annotations, want)
 	}
 
-	// Without a services section, nothing is touched or reported.
+	cfg.Prune = []string{config.PruneSplitDNS, config.PruneServices}
+	p, err = Build(cfg, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Ops) != 3 {
+		t.Fatalf("ops = %+v, want a split DNS update, a service update and a delete", p.Ops)
+	}
+	if split := p.Ops[0].(SplitDNSUpdate); !reflect.DeepEqual(split.Patch, map[string][]string{"other.example.com": nil}) {
+		t.Errorf("split DNS patch = %v, want only the undeclared domain removed", split.Patch)
+	}
+	if del := p.Ops[2].(ServiceDelete); del.Old.Name != "svc:other" {
+		t.Errorf("deleted %q, want the undeclared service", del.Old.Name)
+	}
+
+	// Without a section, nothing is touched.
 	p, err = Build(&config.Config{}, state)
-	if err != nil || !p.Empty() || len(p.Notices) != 0 {
-		t.Errorf("unmanaged services: plan = %+v, err = %v", p, err)
+	if err != nil || !p.Empty() {
+		t.Errorf("unmanaged sections: plan = %+v, err = %v", p, err)
 	}
 }
 
