@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -41,9 +42,11 @@ type Server struct {
 
 	// PolicyValidationError, when set, is returned by policy validation.
 	PolicyValidationError string
-	// OmitDNSKeys makes the DNS list and preference reads answer with an
-	// empty object, as a response that lost its content would.
-	OmitDNSKeys bool
+	// EmptyResponses makes the reads listed in it answer with an empty JSON
+	// object, as a response that lost its content would.
+	EmptyResponses []string
+	// NullMagicDNS makes the MagicDNS preference read as null.
+	NullMagicDNS bool
 	// Fail maps "METHOD /path/below/the/tailnet" to a status code to return
 	// instead of handling the request.
 	Fail map[string]int
@@ -157,7 +160,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 
-	if s.OmitDNSKeys && r.Method == http.MethodGet && strings.HasPrefix(path, "/dns/") {
+	if r.Method == http.MethodGet && slices.Contains(s.EmptyResponses, path) {
 		reply(w, map[string]any{})
 		return
 	}
@@ -196,6 +199,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, s.Settings)
 
 	case route == "GET /dns/preferences":
+		if s.NullMagicDNS {
+			reply(w, map[string]any{"magicDNS": nil})
+			return
+		}
 		reply(w, map[string]any{"magicDNS": s.MagicDNS})
 	case route == "POST /dns/preferences":
 		var req struct {

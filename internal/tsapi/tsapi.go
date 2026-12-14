@@ -181,21 +181,27 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) error {
 // Importing that would record "no nameservers" for a tailnet that has some.
 
 func (a *api) MagicDNS(ctx context.Context) (bool, error) {
-	var on bool
-	err := a.getField(ctx, "dns/preferences", "magicDNS", &on)
-	return on, err
+	// A pointer tells null from false.
+	var on *bool
+	if err := a.getField(ctx, "dns/preferences", "magicDNS", &on); err != nil {
+		return false, err
+	}
+	if on == nil {
+		return false, errors.New(`the response has no value for "magicDNS"`)
+	}
+	return *on, nil
 }
 
 func (a *api) Nameservers(ctx context.Context) ([]string, error) {
 	var list []string
 	err := a.getField(ctx, "dns/nameservers", "dns", &list)
-	return *nonNil(list), err
+	return nonNil(list), err
 }
 
 func (a *api) SearchPaths(ctx context.Context) ([]string, error) {
 	var list []string
 	err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list)
-	return *nonNil(list), err
+	return nonNil(list), err
 }
 
 // getField reads one key of a JSON object response. The key must be present;
@@ -220,11 +226,11 @@ func (a *api) SplitDNS(ctx context.Context) (map[string][]string, error) {
 	return v, err
 }
 
-func nonNil(v []string) *[]string {
+func nonNil(v []string) []string {
 	if v == nil {
-		v = []string{}
+		return []string{}
 	}
-	return &v
+	return v
 }
 
 func (a *api) SetMagicDNS(ctx context.Context, on bool) error {
@@ -232,11 +238,11 @@ func (a *api) SetMagicDNS(ctx context.Context, on bool) error {
 }
 
 func (a *api) SetNameservers(ctx context.Context, nameservers []string) error {
-	return a.c.DNS().SetNameservers(ctx, *nonNil(nameservers))
+	return a.c.DNS().SetNameservers(ctx, nonNil(nameservers))
 }
 
 func (a *api) SetSearchPaths(ctx context.Context, searchPaths []string) error {
-	return a.c.DNS().SetSearchPaths(ctx, *nonNil(searchPaths))
+	return a.c.DNS().SetSearchPaths(ctx, nonNil(searchPaths))
 }
 
 func (a *api) UpdateSplitDNS(ctx context.Context, patch map[string][]string) error {
@@ -269,8 +275,11 @@ func (a *api) SetContact(ctx context.Context, kind, email string) error {
 }
 
 func (a *api) Services(ctx context.Context) ([]tailnet.Service, error) {
-	list, err := a.c.Services().List(ctx)
-	if err != nil {
+	// Read through getField for the same reason as the DNS lists: a
+	// response without the list must not be taken for "no services", which
+	// would let every owned service be planned for deletion.
+	var list []tsclient.Service
+	if err := a.getField(ctx, "vip-services", "vipServices", &list); err != nil {
 		return nil, err
 	}
 	out := make([]tailnet.Service, 0, len(list))

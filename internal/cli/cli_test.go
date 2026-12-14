@@ -496,14 +496,24 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-func TestDNSResponsesWithoutTheirKeyAreNotReadAsEmpty(t *testing.T) {
-	e := newEnv(t)
-	e.server.OmitDNSKeys = true
-	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
-	wantContains(t, out, "the response has no")
-	if entries, _ := os.ReadDir(e.dir); len(entries) != 0 {
-		t.Errorf("the failed import left %d file(s) behind", len(entries))
+func TestResponsesWithoutTheirContentAreNotReadAsEmpty(t *testing.T) {
+	for _, path := range []string{"/dns/preferences", "/dns/nameservers", "/dns/searchpaths", "/vip-services"} {
+		e := newEnv(t)
+		e.server.EmptyResponses = []string{path}
+		out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+		wantContains(t, out, "the response has no")
+		if entries, _ := os.ReadDir(e.dir); len(entries) != 0 {
+			t.Errorf("%s: the failed import left %d file(s) behind", path, len(entries))
+		}
 	}
+
+	// A null is not false either.
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	e.server.NullMagicDNS = true
+	out := e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
+	wantContains(t, out, `no value for "magicDNS"`)
 }
 
 func TestApplyStopsWhenThePlanCannotBeShown(t *testing.T) {
