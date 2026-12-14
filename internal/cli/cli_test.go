@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -209,8 +210,9 @@ func TestApplyStopsWhenTheTailnetChangesDuringConfirmation(t *testing.T) {
 	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
 
 	// Someone changes a managed value while the prompt is open.
+	// Even a change that only adds a note to the plan counts.
 	stdin := readerFunc(func(p []byte) (int, error) {
-		e.server.Nameservers = []string{"9.9.9.9"}
+		e.server.Services["svc:new"] = faketailscale.Service{Name: "svc:new"}
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
@@ -503,6 +505,27 @@ func TestDNSResponsesWithoutTheirKeyAreNotReadAsEmpty(t *testing.T) {
 		t.Errorf("the failed import left %d file(s) behind", len(entries))
 	}
 }
+
+func TestApplyStopsWhenThePlanCannotBeShown(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	var errOut bytes.Buffer
+	app := cli.App{Stdin: strings.NewReader("yes\n"), Stdout: failingWriter{}, Stderr: &errOut, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	for _, args := range [][]string{{"apply", "-f", e.config()}, {"apply", "-f", e.config(), "--yes"}, {"plan", "-f", e.config()}} {
+		if code := app.Run(context.Background(), args); code != cli.ExitError {
+			t.Errorf("%v: exit %d, want %d", args, code, cli.ExitError)
+		}
+	}
+	wantContains(t, errOut.String(), "the plan could not be written")
+	e.wantWrites()
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
 func TestImportDoesNotFollowADanglingLink(t *testing.T) {
 	e := newEnv(t)

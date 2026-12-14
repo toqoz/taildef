@@ -3,6 +3,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -167,8 +168,9 @@ func (a App) runPlan(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return ExitError, err
 	}
-	fmt.Fprintf(a.Stdout, "Tailnet: %s\n\n", cfg.Tailnet)
-	plan.Render(a.Stdout, p)
+	if err := a.show(cfg, p, ""); err != nil {
+		return ExitError, err
+	}
 	if p.Empty() {
 		return ExitOK, nil
 	}
@@ -186,14 +188,18 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return ExitError, err
 	}
-	fmt.Fprintf(a.Stdout, "Tailnet: %s\n\n", cfg.Tailnet)
-	plan.Render(a.Stdout, p)
+	prompt := ""
+	if !p.Empty() && !*yes {
+		prompt = fmt.Sprintf("\nApply these changes to %s? Only \"yes\" is accepted: ", cfg.Tailnet)
+	}
+	if err := a.show(cfg, p, prompt); err != nil {
+		return ExitError, err
+	}
 	if p.Empty() {
 		return ExitOK, nil
 	}
 
 	if !*yes {
-		fmt.Fprintf(a.Stdout, "\nApply these changes to %s? Only \"yes\" is accepted: ", cfg.Tailnet)
 		answer, err := a.readLine(ctx)
 		if err != nil {
 			return ExitError, err
@@ -209,7 +215,7 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 		if err != nil {
 			return ExitError, err
 		}
-		if !reflect.DeepEqual(latest.Ops, p.Ops) {
+		if !reflect.DeepEqual(latest, p) {
 			return ExitError, errors.New("the tailnet changed since the plan was shown; nothing was applied, run apply again")
 		}
 	}
@@ -244,6 +250,20 @@ func (a App) runApply(ctx context.Context, args []string) (int, error) {
 	}
 	fmt.Fprintf(a.Stdout, "\nApplied %d change(s). The tailnet matches the configuration.\n", len(p.Ops))
 	return ExitOK, nil
+}
+
+// show writes the plan, followed by the prompt if there is one, and reports
+// whether all of it was written. Nothing may be applied on the strength of a
+// plan that was only partly shown.
+func (a App) show(cfg *config.Config, p plan.Plan, prompt string) error {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "Tailnet: %s\n\n", cfg.Tailnet)
+	plan.Render(&buf, p)
+	buf.WriteString(prompt)
+	if _, err := a.Stdout.Write(buf.Bytes()); err != nil {
+		return fmt.Errorf("the plan could not be written: %w", err)
+	}
+	return nil
 }
 
 // readLine reads one line from stdin. It returns when ctx is cancelled even
