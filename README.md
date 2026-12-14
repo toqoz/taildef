@@ -143,7 +143,7 @@ Renaming is not supported: a new name is a new service.
 
 | Command | Behavior |
 |---|---|
-| `taildef import --tailnet NAME --out DIR` | Write the current state as `tailnet.yaml` and `policy.hujson`. Existing files are kept unless `--force` is given. Settings and contacts that the API does not return are left out. `--sections` limits what is imported. A section that cannot be read fails the import instead of being written as empty. |
+| `taildef import --tailnet NAME --out DIR` | Write the current state as `tailnet.yaml` and `policy.hujson`. Only writes new files: it fails if either file exists. Settings and contacts that the API does not return are left out. `--sections` limits what is imported. A section that cannot be read fails the import instead of being written as empty. |
 | `taildef validate [-f FILE]` | Check the configuration and the policy file syntax offline. `--remote` also validates the policy through the API. |
 | `taildef plan [-f FILE]` | Show the difference between the configuration and the tailnet. Changes nothing. |
 | `taildef apply [-f FILE]` | Show the plan, ask for confirmation, apply it, and read the result back. `--yes` skips the prompt. There is no implicit non-interactive mode. |

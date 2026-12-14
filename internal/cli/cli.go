@@ -250,7 +250,6 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	fs := a.flags("import")
 	name := fs.String("tailnet", "", "name of the tailnet to import (required)")
 	out := fs.String("out", "", "directory to write tailnet.yaml and policy.hujson to (required)")
-	force := fs.Bool("force", false, "overwrite existing files")
 	sectionsFlag := fs.String("sections", strings.Join(allSections, ","), "comma-separated sections to import")
 	if err := parse(fs, args); err != nil {
 		return ExitError, err
@@ -268,13 +267,12 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 
 	configPath := filepath.Join(*out, "tailnet.yaml")
 	policyPath := filepath.Join(*out, "policy.hujson")
-	if !*force {
-		for _, p := range []string{configPath, policyPath} {
-			if _, err := os.Stat(p); err == nil {
-				return ExitError, fmt.Errorf("%s already exists; pass --force to overwrite", p)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return ExitError, err
-			}
+	// Checked before any request, and enforced again when writing.
+	for _, p := range []string{configPath, policyPath} {
+		if _, err := os.Stat(p); err == nil {
+			return ExitError, fmt.Errorf("%s already exists; import only writes new files", p)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return ExitError, err
 		}
 	}
 
@@ -346,9 +344,9 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		return ExitError, err
 	}
 
-	// The two files belong together: a configuration next to the policy of
-	// another tailnet would apply that policy to the wrong one. Both are
-	// written completely under temporary names before either is published.
+	// Files are only ever created, never replaced: an import that fails
+	// halfway cannot leave a configuration next to the policy of another
+	// tailnet. What this run created is removed again if it cannot finish.
 	files := []struct {
 		path string
 		data []byte
@@ -359,61 +357,40 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 			data []byte
 		}{policyPath, []byte(policy.HuJSON)})
 	}
-	var staged []string
-	defer func() {
-		for _, tmp := range staged {
-			os.Remove(tmp)
-		}
-	}()
+	var created []string
 	for _, f := range files {
-		tmp, err := stage(f.path, f.data)
-		if err != nil {
-			return ExitError, err
+		err := writeNew(f.path, f.data)
+		if err == nil {
+			created = append(created, f.path)
+			continue
 		}
-		staged = append(staged, tmp)
+		if !errors.Is(err, os.ErrExist) {
+			// A partially written file is ours as well.
+			created = append(created, f.path)
+		}
+		for _, path := range created {
+			os.Remove(path)
+		}
+		return ExitError, err
 	}
-	for i, f := range files {
-		if err := publish(staged[i], f.path, *force); err != nil {
-			return ExitError, err
-		}
-		fmt.Fprintf(a.Stdout, "wrote %s\n", f.path)
+	for _, path := range created {
+		fmt.Fprintf(a.Stdout, "wrote %s\n", path)
 	}
 	return ExitOK, nil
 }
 
-// stage writes data to a temporary file next to path and returns its name.
-func stage(path string, data []byte) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+// writeNew creates path with the given content and fails with os.ErrExist
+// if it is already there.
+func writeNew(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", err
-	}
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Chmod(0o644)
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-		return "", err
-	}
-	return tmp.Name(), nil
-}
-
-// publish moves a staged file into place. Without overwrite it fails if
-// path exists, atomically, so that concurrent imports cannot mix outputs.
-func publish(tmp, path string, overwrite bool) error {
-	if overwrite {
-		return os.Rename(tmp, path)
-	}
-	if err := os.Link(tmp, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%s already exists; pass --force to overwrite", path)
-		}
 		return err
 	}
-	return nil
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func orEmpty(v []string) []string {

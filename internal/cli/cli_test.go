@@ -123,12 +123,28 @@ func TestImportThenPlanIsEmpty(t *testing.T) {
 	e.wantWrites()
 }
 
-func TestImportRefusesToOverwrite(t *testing.T) {
+func TestImportOnlyWritesNewFiles(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
+	before, err := os.ReadFile(e.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.server.Settings["httpsEnabled"] = false
 	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
 	wantContains(t, out, "already exists")
-	e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--force")
+	if after, _ := os.ReadFile(e.config()); string(after) != string(before) {
+		t.Errorf("an existing configuration was replaced")
+	}
+
+	// A leftover policy file blocks the import, and nothing is left behind.
+	if err := os.Remove(e.config()); err != nil {
+		t.Fatal(err)
+	}
+	e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+	if _, err := os.Stat(e.config()); !os.IsNotExist(err) {
+		t.Errorf("a configuration was written next to a policy file it does not belong to")
+	}
 }
 
 func TestImportFailsWhenASectionCannotBeRead(t *testing.T) {
@@ -141,6 +157,9 @@ func TestImportFailsWhenASectionCannotBeRead(t *testing.T) {
 	}
 
 	// The remaining sections can still be imported by leaving it out.
+	if entries, _ := os.ReadDir(e.dir); len(entries) != 0 {
+		t.Errorf("the failed import left %d file(s) behind", len(entries))
+	}
 	e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "policy,settings,dns,services")
 	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
 }
@@ -412,27 +431,4 @@ func TestUnsetContactIsOmittedByImport(t *testing.T) {
 	e.edit("tailnet.yaml", "contacts:", "contacts:\n  security: sec@example.com")
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites(`PATCH /contacts/security {"email":"sec@example.com"}`)
-}
-
-func TestFailedImportLeavesExistingFilesAlone(t *testing.T) {
-	e := newEnv(t)
-	e.importAll()
-	before, err := os.ReadFile(filepath.Join(e.dir, "policy.hujson"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.server.ReplacePolicy("{}")
-	if err := os.Chmod(e.dir, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(e.dir, 0o755) })
-
-	e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--force")
-	after, err := os.ReadFile(filepath.Join(e.dir, "policy.hujson"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(after) != string(before) {
-		t.Errorf("the policy file was replaced by an import that failed")
-	}
 }
