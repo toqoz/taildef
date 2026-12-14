@@ -89,6 +89,9 @@ func RenderOp(w io.Writer, op Op) {
 		renderOwnership(w, op.Old.Annotations)
 	case ServiceDelete:
 		fmt.Fprintf(w, "- %s\n", op.Target())
+		line("ports: %s", list(op.Old.Ports))
+		line("tags: %s", list(op.Old.Tags))
+		line("comment: %s", quote(op.Old.Comment))
 	default:
 		fmt.Fprintf(w, "? %s\n", op.Target())
 	}

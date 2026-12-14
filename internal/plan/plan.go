@@ -75,7 +75,9 @@ type (
 		Old *tailnet.Service
 		New tailnet.Service
 	}
-	ServiceDelete struct{ Name string }
+	// ServiceDelete deletes a service. Old is the service as it was read,
+	// so that a plan for a service that changed since is a different plan.
+	ServiceDelete struct{ Old tailnet.Service }
 )
 
 func (PolicyUpdate) Target() string      { return "policy" }
@@ -86,7 +88,7 @@ func (SearchPathsUpdate) Target() string { return "dns.searchPaths" }
 func (SplitDNSUpdate) Target() string    { return "dns.splitDNS" }
 func (o ContactUpdate) Target() string   { return "contacts." + o.Kind }
 func (o ServicePut) Target() string      { return fmt.Sprintf("services[%q]", o.New.Name) }
-func (o ServiceDelete) Target() string   { return fmt.Sprintf("services[%q]", o.Name) }
+func (o ServiceDelete) Target() string   { return fmt.Sprintf("services[%q]", o.Old.Name) }
 
 // Build computes the operations needed to make state match cfg. It is pure:
 // it reads nothing but its arguments. Every section cfg manages must be
@@ -277,7 +279,7 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service) (
 			continue
 		}
 		if current[name].Managed() {
-			deletes = append(deletes, ServiceDelete{Name: name})
+			deletes = append(deletes, ServiceDelete{Old: current[name]})
 		} else {
 			notices = append(notices, fmt.Sprintf("services[%q] exists but is not declared and was not written by taildef; it is left alone", name))
 		}

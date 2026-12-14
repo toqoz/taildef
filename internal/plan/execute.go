@@ -140,7 +140,7 @@ func execute(ctx context.Context, api tailnet.API, op Op) error {
 	case ServicePut:
 		return api.PutService(ctx, op.New)
 	case ServiceDelete:
-		return api.DeleteService(ctx, op.Name)
+		return api.DeleteService(ctx, op.Old.Name)
 	default:
 		return fmt.Errorf("unknown operation %T", op)
 	}

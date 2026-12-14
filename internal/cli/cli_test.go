@@ -595,3 +595,38 @@ func (w *breakingWriter) Write(p []byte) (int, error) {
 	w.used = true
 	return len(p), nil
 }
+
+func TestServiceEditedDuringConfirmationIsNotDeleted(t *testing.T) {
+	e := newEnv(t)
+	owned := map[string]string{tailnet.ManagedAnnotation: tailnet.ManagedAnnotationValue}
+	e.server.Services["svc:web"] = faketailscale.Service{Name: "svc:web", Ports: []string{"tcp:443"}, Annotations: owned}
+	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\nservices: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Someone starts using the service again while the prompt is open.
+	stdin := readerFunc(func(p []byte) (int, error) {
+		e.server.Services["svc:web"] = faketailscale.Service{Name: "svc:web", Ports: []string{"tcp:443", "tcp:8443"}, Annotations: owned}
+		return copy(p, "yes\n"), nil
+	})
+	var out bytes.Buffer
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitError {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitError, out.String())
+	}
+	wantContains(t, out.String(), `- services["svc:web"]`, `ports: ["tcp:443"]`, "changed since the plan was shown")
+	e.wantWrites()
+}
+
+func TestPlanShowsAReplacedOwnershipValue(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	web := e.server.Services["svc:web"]
+	web.Annotations = map[string]string{tailnet.ManagedAnnotation: "false"}
+	e.server.Services["svc:web"] = web
+	e.edit("tailnet.yaml", "- tcp:443", "- tcp:8443")
+	out := e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, `taildef/managed: "false" -> "true"`)
+}

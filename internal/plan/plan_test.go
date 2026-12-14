@@ -98,8 +98,8 @@ func TestBuildServiceOwnership(t *testing.T) {
 	if (*state.Services)[0].Annotations[tailnet.ManagedAnnotation] != "" {
 		t.Errorf("Build modified its input")
 	}
-	if del := p.Ops[1].(ServiceDelete); del.Name != "svc:owned" {
-		t.Errorf("deleted %q, want only the owned service", del.Name)
+	if del := p.Ops[1].(ServiceDelete); del.Old.Name != "svc:owned" {
+		t.Errorf("deleted %q, want only the owned service", del.Old.Name)
 	}
 	if len(p.Notices) != 1 || !strings.Contains(p.Notices[0], "svc:foreign") {
 		t.Errorf("notices = %v, want the foreign service reported", p.Notices)
