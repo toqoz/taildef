@@ -176,22 +176,40 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) error {
 	return json.Unmarshal(data, out)
 }
 
+// The three DNS reads below go through do instead of the client library,
+// which returns false or an empty list when the response lacks the key.
+// Importing that would record "no nameservers" for a tailnet that has some.
+
 func (a *api) MagicDNS(ctx context.Context) (bool, error) {
-	prefs, err := a.c.DNS().Preferences(ctx)
-	if err != nil {
-		return false, err
-	}
-	return prefs.MagicDNS, nil
+	var on bool
+	err := a.getField(ctx, "dns/preferences", "magicDNS", &on)
+	return on, err
 }
 
 func (a *api) Nameservers(ctx context.Context) ([]string, error) {
-	v, err := a.c.DNS().Nameservers(ctx)
-	return *nonNil(v), err
+	var list []string
+	err := a.getField(ctx, "dns/nameservers", "dns", &list)
+	return *nonNil(list), err
 }
 
 func (a *api) SearchPaths(ctx context.Context) ([]string, error) {
-	v, err := a.c.DNS().SearchPaths(ctx)
-	return *nonNil(v), err
+	var list []string
+	err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list)
+	return *nonNil(list), err
+}
+
+// getField reads one key of a JSON object response. The key must be present;
+// a null value leaves out unchanged, which for a list means empty.
+func (a *api) getField(ctx context.Context, path, key string, out any) error {
+	var object map[string]json.RawMessage
+	if err := a.do(ctx, http.MethodGet, path, nil, &object); err != nil {
+		return err
+	}
+	value, ok := object[key]
+	if !ok {
+		return fmt.Errorf("the response has no %q", key)
+	}
+	return json.Unmarshal(value, out)
 }
 
 func (a *api) SplitDNS(ctx context.Context) (map[string][]string, error) {

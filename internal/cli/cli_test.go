@@ -493,3 +493,13 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+func TestDNSResponsesWithoutTheirKeyAreNotReadAsEmpty(t *testing.T) {
+	e := newEnv(t)
+	e.server.OmitDNSKeys = true
+	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+	wantContains(t, out, "the response has no")
+	if entries, _ := os.ReadDir(e.dir); len(entries) != 0 {
+		t.Errorf("the failed import left %d file(s) behind", len(entries))
+	}
+}

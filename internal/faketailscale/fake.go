@@ -41,6 +41,9 @@ type Server struct {
 
 	// PolicyValidationError, when set, is returned by policy validation.
 	PolicyValidationError string
+	// OmitDNSKeys makes the DNS list and preference reads answer with an
+	// empty object, as a response that lost its content would.
+	OmitDNSKeys bool
 	// Fail maps "METHOD /path/below/the/tailnet" to a status code to return
 	// instead of handling the request.
 	Fail map[string]int
@@ -152,6 +155,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		return true
+	}
+
+	if s.OmitDNSKeys && r.Method == http.MethodGet && strings.HasPrefix(path, "/dns/") {
+		reply(w, map[string]any{})
+		return
 	}
 
 	switch route := r.Method + " " + path; {
