@@ -43,7 +43,7 @@ func TestSmoke(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	run := func(args ...string) (int, string) {
+	run := func(t *testing.T, args ...string) (int, string) {
 		t.Helper()
 		out, err := exec.Command(bin, args...).CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -53,15 +53,15 @@ func TestSmoke(t *testing.T) {
 		}
 		return 0, string(out)
 	}
-	want := func(code int, args ...string) string {
+	want := func(t *testing.T, code int, args ...string) string {
 		t.Helper()
-		got, out := run(args...)
+		got, out := run(t, args...)
 		if got != code {
 			t.Fatalf("taildef %s: exit %d, want %d\n%s", strings.Join(args, " "), got, code, out)
 		}
 		return out
 	}
-	contains := func(out string, subs ...string) {
+	contains := func(t *testing.T, out string, subs ...string) {
 		t.Helper()
 		for _, sub := range subs {
 			if !strings.Contains(out, sub) {
@@ -77,29 +77,39 @@ func TestSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("snapshot of %s: %s", name, snapshot)
-	want(0, "import", "--tailnet", name, "--out", snapshot)
+	want(t, 0, "import", "--tailnet", name, "--out", snapshot)
 	snapshotConfig := filepath.Join(snapshot, "tailnet.yaml")
 
 	t.Cleanup(func() {
-		if code, out := run("apply", "--yes", "-f", snapshotConfig); code != 0 {
+		// The snapshot is the only copy of the original state, so it is
+		// removed only after the tailnet is known to match it again.
+		code, out := run(t, "apply", "--yes", "-f", snapshotConfig)
+		if code != 0 {
 			t.Errorf("RESTORE FAILED; apply %s by hand\n%s", snapshotConfig, out)
 			return
 		}
 		after := t.TempDir()
-		want(0, "import", "--tailnet", name, "--out", after)
+		if code, out := run(t, "import", "--tailnet", name, "--out", after); code != 0 {
+			t.Errorf("the restore could not be checked; the snapshot is kept at %s\n%s", snapshot, out)
+			return
+		}
+		restored := true
 		for _, file := range []string{"tailnet.yaml", "policy.hujson"} {
 			if read(t, filepath.Join(after, file)) != read(t, filepath.Join(snapshot, file)) {
-				t.Errorf("%s differs from the snapshot after the restore", file)
+				restored = false
+				t.Errorf("%s differs from the snapshot after the restore; the snapshot is kept at %s", file, snapshot)
 			}
 		}
-		os.RemoveAll(snapshot)
+		if restored {
+			os.RemoveAll(snapshot)
+		}
 	})
 
 	work := t.TempDir()
 	config, policy := filepath.Join(work, "tailnet.yaml"), filepath.Join(work, "policy.hujson")
 	write(t, config, read(t, snapshotConfig))
 	write(t, policy, read(t, filepath.Join(snapshot, "policy.hujson")))
-	edit := func(path string, f func(string) string) {
+	edit := func(t *testing.T, path string, f func(string) string) {
 		t.Helper()
 		before := read(t, path)
 		after := f(before)
@@ -110,18 +120,18 @@ func TestSmoke(t *testing.T) {
 	}
 	// applyAndVerify applies the working copy and checks that a new plan is
 	// empty, which is the property every step below is about.
-	applyAndVerify := func(shown ...string) {
+	applyAndVerify := func(t *testing.T, shown ...string) {
 		t.Helper()
-		contains(want(0, "apply", "--yes", "-f", config), shown...)
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "apply", "--yes", "-f", config), shown...)
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 	}
 
 	t.Run("plan after import is empty", func(t *testing.T) {
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 	})
 
 	t.Run("settings", func(t *testing.T) {
-		edit(config, func(s string) string {
+		edit(t, config, func(s string) string {
 			s = replaceNumber(s, "devicesKeyDurationDays", 90, 45)
 			s = replaceNumber(s, "adminConsoleSessionTimeoutMinutes", 1440, 2880)
 			for _, key := range []string{"devicesApprovalOn", "devicesAutoUpdatesOn"} {
@@ -131,42 +141,42 @@ func TestSmoke(t *testing.T) {
 			s = regexp.MustCompile(`aclsExternallyManagedOn: \w+`).ReplaceAllString(s, "aclsExternallyManagedOn: true")
 			return regexp.MustCompile(`aclsExternalLink: .*`).ReplaceAllString(s, "aclsExternalLink: https://example.com/taildef-smoke")
 		})
-		applyAndVerify("devicesKeyDurationDays", "adminConsoleSessionTimeoutMinutes", "aclsExternalLink", "devicesApprovalOn", "devicesAutoUpdatesOn")
+		applyAndVerify(t, "devicesKeyDurationDays", "adminConsoleSessionTimeoutMinutes", "aclsExternalLink", "devicesApprovalOn", "devicesAutoUpdatesOn")
 	})
 
 	t.Run("dns", func(t *testing.T) {
-		edit(config, func(s string) string {
+		edit(t, config, func(s string) string {
 			return setSection(s, "dns", "dns:\n  magicDNS: true\n  nameservers:\n    - 1.1.1.1\n    - 9.9.9.9\n  searchPaths:\n    - taildef-smoke.example.com\n  splitDNS:\n    taildef-smoke.example.com:\n      - 10.0.0.53\n")
 		})
-		applyAndVerify()
+		applyAndVerify(t)
 		// Order is kept, one key changes alone, and a domain is replaced.
-		edit(config, func(s string) string {
+		edit(t, config, func(s string) string {
 			return setSection(s, "dns", "dns:\n  magicDNS: false\n  nameservers:\n    - 9.9.9.9\n    - 1.1.1.1\n  searchPaths:\n    - taildef-smoke.example.com\n  splitDNS:\n    taildef-smoke-2.example.com:\n      - 10.0.1.53\n      - 10.0.1.54\n")
 		})
-		out := want(0, "apply", "--yes", "-f", config)
-		contains(out, `["1.1.1.1","9.9.9.9"] -> ["9.9.9.9","1.1.1.1"]`, "- taildef-smoke.example.com", "+ taildef-smoke-2.example.com")
+		out := want(t, 0, "apply", "--yes", "-f", config)
+		contains(t, out, `["1.1.1.1","9.9.9.9"] -> ["9.9.9.9","1.1.1.1"]`, "- taildef-smoke.example.com", "+ taildef-smoke-2.example.com")
 		if strings.Contains(out, "dns.searchPaths") {
 			t.Errorf("an unchanged key was written:\n%s", out)
 		}
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 	})
 
 	t.Run("policy", func(t *testing.T) {
-		edit(policy, func(p string) string {
+		edit(t, policy, func(p string) string {
 			return "// taildef smoke test: this comment must survive.\n" + patchPolicy(t, p, "tagOwners", tag, `["autogroup:admin"]`)
 		})
-		applyAndVerify("~ policy", "+ // taildef smoke test")
+		applyAndVerify(t, "~ policy", "+ // taildef smoke test")
 
 		// A policy whose tests fail blocks every change, here a setting.
 		good, goodConfig := read(t, policy), read(t, config)
-		edit(policy, func(p string) string {
+		edit(t, policy, func(p string) string {
 			return patchPolicy(t, p, "tests", "-", `{"src": "`+tag+`", "accept": ["100.64.0.1:80"], "deny": ["100.64.0.1:80"]}`)
 		})
-		edit(config, func(s string) string { return replaceNumber(s, "devicesKeyDurationDays", 60, 30) })
-		contains(want(1, "apply", "--yes", "-f", config), "policy validation failed")
+		edit(t, config, func(s string) string { return replaceNumber(s, "devicesKeyDurationDays", 60, 30) })
+		contains(t, want(t, 1, "apply", "--yes", "-f", config), "policy validation failed")
 		write(t, policy, good)
 		write(t, config, goodConfig)
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 
 		// A write with an ETag that is no longer current must be refused
 		// and reported as a conflict, with any kind of credentials.
@@ -183,7 +193,7 @@ func TestSmoke(t *testing.T) {
 		if err := api.SetPolicy(context.Background(), good, "stale"); !errors.Is(err, tailnet.ErrPolicyConflict) {
 			t.Errorf("a policy write with a stale ETag: error = %v, want a conflict", err)
 		}
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 	})
 
 	t.Run("services", func(t *testing.T) {
@@ -196,25 +206,25 @@ func TestSmoke(t *testing.T) {
 				return s + body
 			}
 		}
-		edit(config, declare("  "+service+":\n    ports:\n      - tcp:443\n    tags:\n      - "+tag+"\n    comment: created by the taildef smoke test\n"))
-		applyAndVerify(`+ services["`+service+`"]`, `taildef/managed: (unset) -> "true"`)
+		edit(t, config, declare("  "+service+":\n    ports:\n      - tcp:443\n    tags:\n      - "+tag+"\n    comment: created by the taildef smoke test\n"))
+		applyAndVerify(t, `+ services["`+service+`"]`, `taildef/managed: (unset) -> "true"`)
 
-		edit(config, declare("  "+service+":\n    ports:\n      - tcp:8443\n      - tcp:443\n    tags:\n      - "+tag+"\n    comment: \"\"\n"))
-		out := want(0, "apply", "--yes", "-f", config)
-		contains(out, `["tcp:443"] -> ["tcp:8443","tcp:443"]`)
+		edit(t, config, declare("  "+service+":\n    ports:\n      - tcp:8443\n      - tcp:443\n    tags:\n      - "+tag+"\n    comment: \"\"\n"))
+		out := want(t, 0, "apply", "--yes", "-f", config)
+		contains(t, out, `["tcp:443"] -> ["tcp:8443","tcp:443"]`)
 		if strings.Contains(out, "taildef/managed") {
 			t.Errorf("ownership was announced again for an owned service:\n%s", out)
 		}
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 
-		edit(config, func(s string) string {
+		edit(t, config, func(s string) string {
 			s = s[:strings.Index(s, "  "+service+":\n")]
 			if strings.HasSuffix(s, "services:\n") {
 				s = strings.TrimSuffix(s, "services:\n") + "services: {}\n"
 			}
 			return s
 		})
-		applyAndVerify(`- services["` + service + `"]`)
+		applyAndVerify(t, `- services["`+service+`"]`)
 	})
 
 	t.Run("contacts", func(t *testing.T) {
@@ -222,11 +232,11 @@ func TestSmoke(t *testing.T) {
 		if address == "" {
 			t.Skip("TAILDEF_SMOKE_CONTACT is not set")
 		}
-		edit(config, func(s string) string {
+		edit(t, config, func(s string) string {
 			return regexp.MustCompile(`(?m)^  (account|support|security): .*$`).ReplaceAllString(s, "  $1: "+address)
 		})
 		// The new addresses must be readable before they are verified.
-		applyAndVerify("~ contacts.account", "~ contacts.support", "~ contacts.security")
+		applyAndVerify(t, "~ contacts.account", "~ contacts.support", "~ contacts.security")
 	})
 
 	t.Run("confirmation prompt", func(t *testing.T) {
@@ -236,16 +246,16 @@ func TestSmoke(t *testing.T) {
 			}
 		}
 		// Answering "yes" applies the plan.
-		edit(config, searchPaths("taildef-smoke-prompt.example.com"))
+		edit(t, config, searchPaths("taildef-smoke-prompt.example.com"))
 		prompt := exec.Command(bin, "apply", "-f", config)
 		prompt.Stdin = strings.NewReader("yes\n")
 		if out, err := prompt.CombinedOutput(); err != nil {
 			t.Fatalf("apply with a prompt: %v\n%s", err, out)
 		}
-		contains(want(0, "plan", "-f", config), "No changes")
+		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 
 		// A change made while the prompt is open stops the apply.
-		edit(config, searchPaths("taildef-smoke-prompt-2.example.com"))
+		edit(t, config, searchPaths("taildef-smoke-prompt-2.example.com"))
 		elsewhere := filepath.Join(work, "elsewhere.yaml")
 		write(t, elsewhere, searchPaths("taildef-smoke-elsewhere.example.com")(read(t, config)))
 		apply := exec.Command(bin, "apply", "-f", config)
@@ -271,22 +281,22 @@ func TestSmoke(t *testing.T) {
 				t.Fatalf("no prompt: %v\n%s%s", err, shown.String(), stderr.String())
 			}
 		}
-		want(0, "apply", "--yes", "-f", elsewhere)
+		want(t, 0, "apply", "--yes", "-f", elsewhere)
 		io.WriteString(stdin, "yes\n")
 		stdin.Close()
 		io.Copy(io.Discard, stdout)
 		if err := apply.Wait(); err == nil {
 			t.Errorf("the apply went through although the tailnet changed during the prompt")
 		}
-		contains(stderr.String(), "changed since the plan was shown")
+		contains(t, stderr.String(), "changed since the plan was shown")
 		// What was applied elsewhere is still there.
-		contains(want(0, "plan", "-f", elsewhere), "No changes")
+		contains(t, want(t, 0, "plan", "-f", elsewhere), "No changes")
 	})
 
 	t.Run("another tailnet is refused", func(t *testing.T) {
 		other := filepath.Join(work, "other.yaml")
 		write(t, other, regexp.MustCompile(`(?m)^tailnet: .*$`).ReplaceAllString(read(t, config), "tailnet: taildef-smoke-does-not-exist.example.com"))
-		want(1, "plan", "-f", other)
+		want(t, 1, "plan", "-f", other)
 	})
 }
 
