@@ -44,6 +44,7 @@ func TestParseRejects(t *testing.T) {
 		"null section":       {head + "dns:\n", "null is not allowed"},
 		"null field":         {head + "dns:\n  searchPaths: ~\n", "null is not allowed"},
 		"null service":       {head + "services:\n  svc:web:\n", "null is not allowed"},
+		"nothing managed":    {head, "the file manages nothing"},
 		"wrong version":      {"version: 2\ntailnet: example.com\n", "version: must be 1"},
 		"missing tailnet":    {"version: 1\n", "tailnet: must name the tailnet explicitly"},
 		"default tailnet":    {"version: 1\ntailnet: \"-\"\n", "tailnet: must name the tailnet explicitly"},

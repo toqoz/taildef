@@ -139,6 +139,11 @@ func (c *Config) validate() error {
 	if err := tailnet.CheckName(c.Tailnet); err != nil {
 		fail("tailnet: %v", err)
 	}
+	// Without a section nothing is read, so not even a wrong tailnet name
+	// would be noticed, and every plan would report a match.
+	if c.Policy == nil && c.Settings == nil && c.DNS == nil && c.Contacts == nil && c.Services == nil {
+		fail("the file manages nothing: add at least one of policy, settings, dns, contacts, services")
+	}
 	if c.Policy != nil && *c.Policy == "" {
 		fail("policy: must not be empty")
 	}
