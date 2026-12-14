@@ -230,7 +230,9 @@ An OAuth client needs the scopes of the keys that the configuration file manages
 
 `all:read` and `all` cover every row.
 
-The scopes in this table come from runs against a real tailnet, with one exception. No run confirmed the write scope of `settings.networkFlowLoggingOn`, because the plan of the test tailnet does not include network flow logs. The Tailscale documentation states that `policy_file` can also need `devices:core:read` and `devices:posture_attributes`. The test tailnet did not need them.
+Runs against a real tailnet confirmed every read scope in this table. They confirmed the write scope for `policy`, `dns`, `contacts`, `services`, and these settings: `aclsExternallyManagedOn`, `httpsEnabled`, `devicesKeyDurationDays`, and `usersApprovalOn`. The write scope of the other settings follows from their read scope and is not confirmed. For `networkFlowLoggingOn` and `postureIdentityCollectionOn`, the plan of the test tailnet does not include the feature, so the API refused the change for that reason.
+
+The Tailscale documentation states that `policy_file` can also need `devices:core:read` and `devices:posture_attributes`. The test tailnet did not need them.
 
 A missing scope shows in one of two ways:
 
