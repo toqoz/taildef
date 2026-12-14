@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -223,6 +224,53 @@ func TestApplyStopsWhenTheTailnetChangesDuringConfirmation(t *testing.T) {
 		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitError, out.String())
 	}
 	wantContains(t, out.String(), "changed since the plan was shown")
+	e.wantWrites()
+}
+
+func TestApplyIgnoresReorderedServiceSetsDuringConfirmation(t *testing.T) {
+	e := newEnv(t)
+	web := e.server.Services["svc:web"]
+	web.Ports = []string{"tcp:443", "tcp:80"}
+	web.Tags = []string{"tag:web", "tag:edge"}
+	e.server.Services["svc:web"] = web
+	e.importAll()
+	e.edit("tailnet.yaml", `comment: ""`, "comment: front door")
+
+	// The API returns the same ports and tags in another order.
+	stdin := readerFunc(func(p []byte) (int, error) {
+		web := e.server.Services["svc:web"]
+		slices.Reverse(web.Ports)
+		slices.Reverse(web.Tags)
+		e.server.Services["svc:web"] = web
+		return copy(p, "yes\n"), nil
+	})
+	var out bytes.Buffer
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitOK {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitOK, out.String())
+	}
+	wantContains(t, out.String(), "applied  services")
+}
+
+func TestFailedConfirmationReadAppliesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+
+	// The read fails after delivering text that spells an approval.
+	stdin := readerFunc(func(p []byte) (int, error) {
+		return copy(p, "yes"), errors.New("input broke")
+	})
+	var out bytes.Buffer
+	app := cli.App{Stdin: stdin, Stdout: &out, Stderr: &out, NewAPI: func(name string) (tailnet.API, error) {
+		return tsapi.New(tsapi.Options{Tailnet: name, BaseURL: e.url, APIKey: e.apiKey})
+	}}
+	if code := app.Run(context.Background(), []string{"apply", "-f", e.config()}); code != cli.ExitError {
+		t.Fatalf("exit %d, want %d\n%s", code, cli.ExitError, out.String())
+	}
+	wantContains(t, out.String(), "input broke")
 	e.wantWrites()
 }
 

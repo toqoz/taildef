@@ -3,6 +3,7 @@ package plan
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -45,9 +46,23 @@ func Read(ctx context.Context, api tailnet.API, cfg *config.Config) (State, erro
 		if err != nil {
 			return State{}, fmt.Errorf("read services: %w", err)
 		}
+		// Ports and tags are sets, and the API does not preserve their
+		// order. Sorting them makes two reads of an unchanged service
+		// equal, which apply relies on after the prompt.
+		for i := range v {
+			v[i].Ports = sorted(v[i].Ports)
+			v[i].Tags = sorted(v[i].Tags)
+		}
 		s.Services = &v
 	}
 	return s, nil
+}
+
+// sorted returns a sorted copy of list, keeping nil as nil.
+func sorted(list []string) []string {
+	list = slices.Clone(list)
+	slices.Sort(list)
+	return list
 }
 
 // ReadDNS fetches the DNS settings that are set in want.

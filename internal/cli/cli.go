@@ -336,6 +336,12 @@ func (a App) readLine(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", errors.New("apply cancelled")
 	case r := <-done:
+		if r.err != nil && !errors.Is(r.err, io.EOF) {
+			// A failed read can still carry text. Taking that text for an
+			// answer would let a broken input approve the plan.
+			fmt.Fprintln(a.Stdout)
+			return "", fmt.Errorf("read the confirmation: %w", r.err)
+		}
 		if r.err != nil {
 			// The input ended without a line break, so the cursor is
 			// still behind the prompt. Whatever is printed next starts on
