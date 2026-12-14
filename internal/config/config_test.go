@@ -1,0 +1,98 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseDistinguishesOmittedFromEmpty(t *testing.T) {
+	cfg, err := parse([]byte(`
+version: 1
+tailnet: example.com
+settings:
+  httpsEnabled: false
+dns:
+  searchPaths: []
+  splitDNS: {}
+services: {}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Policy != nil || cfg.Contacts != nil {
+		t.Errorf("omitted sections must be nil")
+	}
+	if s := cfg.Settings; s.HTTPSEnabled == nil || *s.HTTPSEnabled || s.DevicesApprovalOn != nil {
+		t.Errorf("explicit false must be set and omitted settings nil: %+v", s)
+	}
+	if d := cfg.DNS; d.SearchPaths == nil || len(*d.SearchPaths) != 0 || d.Nameservers != nil || d.MagicDNS != nil {
+		t.Errorf("explicit [] must be set and omitted lists nil: %+v", d)
+	}
+	if cfg.DNS.SplitDNS == nil || cfg.Services == nil {
+		t.Errorf("explicit {} must be set")
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	const head = "version: 1\ntailnet: example.com\n"
+	for name, tc := range map[string]struct{ in, want string }{
+		"unknown key":        {head + "setings: {}\n", "field setings not found"},
+		"unknown nested key": {head + "dns:\n  magicDns: true\n", "field magicDns not found"},
+		"duplicate key":      {head + "dns: {}\ndns: {}\n", "already defined"},
+		"null section":       {head + "dns:\n", "null is not allowed"},
+		"null field":         {head + "dns:\n  searchPaths: ~\n", "null is not allowed"},
+		"null service":       {head + "services:\n  svc:web:\n", "null is not allowed"},
+		"wrong version":      {"version: 2\ntailnet: example.com\n", "version: must be 1"},
+		"missing tailnet":    {"version: 1\n", "tailnet: must name the tailnet explicitly"},
+		"default tailnet":    {"version: 1\ntailnet: \"-\"\n", "tailnet: must name the tailnet explicitly"},
+		"service name":       {head + "services:\n  web: {}\n", "svc:<name>"},
+		"service tag":        {head + "services:\n  svc:web:\n    tags: [web]\n", "tag:<name>"},
+		"empty split DNS":    {head + "dns:\n  splitDNS:\n    corp.example.com: []\n", "at least one nameserver"},
+		"contact":            {head + "contacts:\n  account: nobody\n", "must be an email address"},
+		"wrong type":         {head + "settings:\n  httpsEnabled: 3\n", "cannot unmarshal"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parse([]byte(tc.in))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadPolicy(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	path := write("conf/tailnet.yaml", "version: 1\ntailnet: example.com\npolicy: ../policy.hujson\n")
+
+	// A missing policy file is an error, never an empty policy.
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "policy:") {
+		t.Errorf("missing policy file: error = %v", err)
+	}
+
+	// The path is relative to the configuration file, not the working directory.
+	write("policy.hujson", "// comment\n{\"grants\": [],}\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PolicyHuJSON != "// comment\n{\"grants\": [],}\n" {
+		t.Errorf("policy was not read verbatim: %q", cfg.PolicyHuJSON)
+	}
+
+	write("policy.hujson", "{")
+	if _, err := Load(path); err == nil {
+		t.Errorf("invalid HuJSON was accepted")
+	}
+}

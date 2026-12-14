@@ -1,0 +1,185 @@
+// Package config reads and writes the taildef configuration file.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tailscale/hujson"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/toqoz/taildef/internal/tailnet"
+)
+
+// Version is the only supported configuration version.
+const Version = 1
+
+// Config is the desired state of one tailnet. A nil section is unmanaged.
+type Config struct {
+	Version int    `yaml:"version"`
+	Tailnet string `yaml:"tailnet"`
+	// Policy is the path of the policy file, relative to the configuration
+	// file. When set, the whole policy file is managed.
+	Policy   *string                         `yaml:"policy,omitempty"`
+	Settings *tailnet.Settings               `yaml:"settings,omitempty"`
+	DNS      *tailnet.DNS                    `yaml:"dns,omitempty"`
+	Contacts *tailnet.Contacts               `yaml:"contacts,omitempty"`
+	Services *map[string]tailnet.ServiceSpec `yaml:"services,omitempty"`
+
+	// PolicyHuJSON is the content of the policy file. It is set when Policy
+	// is set.
+	PolicyHuJSON string `yaml:"-"`
+}
+
+// Load reads and validates the configuration file at path, including the
+// policy file it refers to. It does not contact the API.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if cfg.Policy != nil {
+		policyPath := *cfg.Policy
+		if !filepath.IsAbs(policyPath) {
+			policyPath = filepath.Join(filepath.Dir(path), policyPath)
+		}
+		policy, err := os.ReadFile(policyPath)
+		if err != nil {
+			return nil, fmt.Errorf("policy: %w", err)
+		}
+		if _, err := hujson.Parse(policy); err != nil {
+			return nil, fmt.Errorf("%s: %w", policyPath, err)
+		}
+		cfg.PolicyHuJSON = string(policy)
+	}
+	return cfg, nil
+}
+
+func parse(data []byte) (*Config, error) {
+	// An explicit null is ambiguous between "unmanaged" and "empty", so it
+	// is rejected instead of guessed. Duplicate keys are rejected by the
+	// YAML decoder itself.
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return nil, err
+	}
+	if err := rejectNulls(&root); err != nil {
+		return nil, err
+	}
+
+	var cfg Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, err
+	}
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+func rejectNulls(n *yaml.Node) error {
+	if n.Kind == yaml.AliasNode {
+		return fmt.Errorf("line %d: aliases are not supported", n.Line)
+	}
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
+		return fmt.Errorf("line %d: null is not allowed; omit the key to leave it unmanaged", n.Line)
+	}
+	for _, c := range n.Content {
+		if err := rejectNulls(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validate() error {
+	var errs []error
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+
+	if c.Version != Version {
+		fail("version: must be %d", Version)
+	}
+	// The tailnet is named explicitly so that credentials for another
+	// tailnet are rejected by the API instead of silently applied.
+	if c.Tailnet == "" || c.Tailnet == "-" {
+		fail("tailnet: must name the tailnet explicitly")
+	}
+	if c.Policy != nil && *c.Policy == "" {
+		fail("policy: must not be empty")
+	}
+	if s := c.Settings; s != nil && s.DevicesKeyDurationDays != nil && *s.DevicesKeyDurationDays < 1 {
+		fail("settings.devicesKeyDurationDays: must be at least 1")
+	}
+	if d := c.DNS; d != nil {
+		checkList := func(name string, list *[]string) {
+			if list == nil {
+				return
+			}
+			for i, v := range *list {
+				if v == "" {
+					fail("dns.%s[%d]: must not be empty", name, i)
+				}
+			}
+		}
+		checkList("nameservers", d.Nameservers)
+		checkList("searchPaths", d.SearchPaths)
+		if d.SplitDNS != nil {
+			for domain, servers := range *d.SplitDNS {
+				if domain == "" {
+					fail("dns.splitDNS: domain must not be empty")
+				}
+				if len(servers) == 0 {
+					fail("dns.splitDNS[%q]: must list at least one nameserver; remove the domain to delete it", domain)
+				}
+			}
+		}
+	}
+	if ct := c.Contacts; ct != nil {
+		for name, email := range map[string]*string{"account": ct.Account, "support": ct.Support, "security": ct.Security} {
+			if email != nil && !strings.Contains(*email, "@") {
+				fail("contacts.%s: must be an email address", name)
+			}
+		}
+	}
+	if c.Services != nil {
+		for name, spec := range *c.Services {
+			if !strings.HasPrefix(name, "svc:") || name == "svc:" {
+				fail("services[%q]: name must have the form svc:<name>", name)
+			}
+			if spec.Tags != nil {
+				for _, tag := range *spec.Tags {
+					if !strings.HasPrefix(tag, "tag:") {
+						fail("services[%q].tags: %q must have the form tag:<name>", name, tag)
+					}
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Marshal renders the configuration file content.
+func (c *Config) Marshal() ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(c); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
