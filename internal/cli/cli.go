@@ -31,6 +31,10 @@ const (
 	ExitDiff  = 2
 )
 
+// version is set at link time by builds that carry no module version of
+// their own. When it is empty, the version comes from the Go build information.
+var version string
+
 const usage = `Usage: taildef <command> [flags]
 
 Commands:
@@ -73,11 +77,14 @@ func (a App) Run(ctx context.Context, args []string) int {
 			fmt.Fprintf(a.Stderr, "taildef version takes no arguments\n\n%s", usage)
 			return ExitError
 		}
-		version := "unknown"
-		if info, ok := debug.ReadBuildInfo(); ok {
-			version = info.Main.Version
+		v := version
+		if v == "" {
+			v = "unknown"
+			if info, ok := debug.ReadBuildInfo(); ok {
+				v = info.Main.Version
+			}
 		}
-		fmt.Fprintln(a.Stdout, "taildef", version)
+		fmt.Fprintln(a.Stdout, "taildef", v)
 		return ExitOK
 	case "help", "-h", "--help":
 		fmt.Fprint(a.Stdout, usage)
