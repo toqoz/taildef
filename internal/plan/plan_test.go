@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"encoding/json"
 	"reflect"
 	"strconv"
 	"strings"
@@ -10,26 +11,24 @@ import (
 	"github.com/toqoz/taildef/internal/tailnet"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 func TestBuildSettingsPatchesOnlyChangedManagedFields(t *testing.T) {
 	cfg := &config.Config{Settings: &tailnet.Settings{
-		HTTPSEnabled:           ptr(false),
-		DevicesKeyDurationDays: ptr(90),
-		UsersApprovalOn:        ptr(true),
+		HTTPSEnabled:           new(false),
+		DevicesKeyDurationDays: new(90),
+		UsersApprovalOn:        new(true),
 	}}
 	state := State{Settings: &tailnet.Settings{
-		HTTPSEnabled:           ptr(false),
-		DevicesKeyDurationDays: ptr(180),
-		UsersApprovalOn:        ptr(true),
-		DevicesApprovalOn:      ptr(true),
+		HTTPSEnabled:           new(false),
+		DevicesKeyDurationDays: new(180),
+		UsersApprovalOn:        new(true),
+		DevicesApprovalOn:      new(true),
 	}}
 	p, err := Build(cfg, state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Op{SettingsUpdate{
-		Patch:   tailnet.Settings{DevicesKeyDurationDays: ptr(90)},
+		Patch:   tailnet.Settings{DevicesKeyDurationDays: new(90)},
 		Changes: []FieldChange{{Name: "devicesKeyDurationDays", Old: "180", New: "90"}},
 	}}
 	if !reflect.DeepEqual(p.Ops, want) {
@@ -38,7 +37,7 @@ func TestBuildSettingsPatchesOnlyChangedManagedFields(t *testing.T) {
 }
 
 func TestBuildFailsOnUnknownCurrentValue(t *testing.T) {
-	cfg := &config.Config{Settings: &tailnet.Settings{RouteSelection: ptr("regional-routing")}}
+	cfg := &config.Config{Settings: &tailnet.Settings{RouteSelection: new("regional-routing")}}
 	if _, err := Build(cfg, State{Settings: &tailnet.Settings{}}); err == nil || !strings.Contains(err.Error(), "routeSelection") {
 		t.Errorf("error = %v, want the unknown field named", err)
 	}
@@ -49,14 +48,14 @@ func TestBuildFailsOnUnknownCurrentValue(t *testing.T) {
 
 func TestBuildListOrder(t *testing.T) {
 	cfg := &config.Config{
-		DNS: &tailnet.DNS{SearchPaths: ptr([]string{"a.example.com", "b.example.com"})},
-		Services: ptr(map[string]tailnet.ServiceSpec{
-			"svc:web": {Ports: ptr([]string{"tcp:80", "tcp:443"}), Tags: ptr([]string{"tag:b", "tag:a"})},
+		DNS: &tailnet.DNS{SearchPaths: new([]string{"a.example.com", "b.example.com"})},
+		Services: new(map[string]tailnet.ServiceSpec{
+			"svc:web": {Ports: new([]string{"tcp:80", "tcp:443"}), Tags: new([]string{"tag:b", "tag:a"})},
 		}),
 	}
 	state := State{
-		DNS: &tailnet.DNS{SearchPaths: ptr([]string{"b.example.com", "a.example.com"})},
-		Services: ptr([]tailnet.Service{
+		DNS: &tailnet.DNS{SearchPaths: new([]string{"b.example.com", "a.example.com"})},
+		Services: new([]tailnet.Service{
 			{Name: "svc:web", Ports: []string{"tcp:443", "tcp:80"}, Tags: []string{"tag:a", "tag:b"}},
 		}),
 	}
@@ -75,19 +74,19 @@ func TestBuildListOrder(t *testing.T) {
 
 func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 	state := State{
-		DNS: &tailnet.DNS{SplitDNS: ptr(map[string][]string{
+		DNS: &tailnet.DNS{SplitDNS: new(map[string][]string{
 			"kept.example.com":  {"10.0.0.1"},
 			"other.example.com": {"10.0.0.2"},
 		})},
-		Services: ptr([]tailnet.Service{
-			{Name: "svc:declared", Ports: []string{"tcp:443"}, Annotations: map[string]string{"other": "kept"}},
+		Services: new([]tailnet.Service{
+			{Name: "svc:declared", Ports: []string{"tcp:443"}, Other: map[string]json.RawMessage{"future": json.RawMessage(`{"a":1}`)}},
 			{Name: "svc:other"},
 		}),
 	}
 	cfg := &config.Config{
-		DNS: &tailnet.DNS{SplitDNS: ptr(map[string][]string{"kept.example.com": {"10.0.0.1"}})},
-		Services: ptr(map[string]tailnet.ServiceSpec{
-			"svc:declared": {Ports: ptr([]string{"tcp:8443"})},
+		DNS: &tailnet.DNS{SplitDNS: new(map[string][]string{"kept.example.com": {"10.0.0.1"}})},
+		Services: new(map[string]tailnet.ServiceSpec{
+			"svc:declared": {Ports: new([]string{"tcp:8443"})},
 		}),
 	}
 
@@ -100,8 +99,8 @@ func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("ops = %+v, want only the service update", p.Ops)
 	}
 	put := p.Ops[0].(ServicePut)
-	if want := map[string]string{"other": "kept"}; !reflect.DeepEqual(put.New.Annotations, want) {
-		t.Errorf("annotations = %v, want %v written back unchanged", put.New.Annotations, want)
+	if string(put.New.Other["future"]) != `{"a":1}` {
+		t.Errorf("other fields = %v, want them written back unchanged", put.New.Other)
 	}
 
 	cfg.Prune = []string{config.PruneSplitDNS, config.PruneServices}

@@ -4,6 +4,7 @@ package tailnet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -75,17 +76,16 @@ type ServiceSpec struct {
 	Comment *string   `yaml:"comment,omitempty"`
 }
 
-// Service is a Tailscale Service as stored by the API. Updates start from the
-// stored value so that fields taildef does not manage, such as the assigned
-// addresses, are written back unchanged.
+// Service is a Tailscale Service as stored by the API.
 type Service struct {
-	Name        string
-	DisplayName string
-	Addrs       []string
-	Comment     string
-	Annotations map[string]string
-	Ports       []string
-	Tags        []string
+	Name    string
+	Comment string
+	Ports   []string
+	Tags    []string
+	// Other holds every field of the stored service that is not listed
+	// above, as the API returned it. An update sends these fields back
+	// unchanged, including ones this version of taildef does not know.
+	Other map[string]json.RawMessage
 }
 
 // Policy is the policy file exactly as stored, with the ETag of that version.

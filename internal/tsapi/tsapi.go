@@ -285,39 +285,54 @@ func (a *api) SetContact(ctx context.Context, kind, email string) error {
 	return a.c.Contacts().Update(ctx, tsclient.ContactType(kind), tsclient.UpdateContactRequest{Email: &email})
 }
 
+// Services and PutService work on the JSON objects themselves instead of the
+// client library's type. That type would drop every field it does not list,
+// and an update would then clear those fields on the server.
+
 func (a *api) Services(ctx context.Context) ([]tailnet.Service, error) {
 	// Read through getField for the same reason as the DNS lists: a
 	// response without the list must not be taken for "no services", which
 	// would plan every declared service as a creation.
-	var list []tsclient.Service
+	var list []map[string]json.RawMessage
 	if err := a.getField(ctx, "vip-services", "vipServices", &list); err != nil {
 		return nil, err
 	}
 	out := make([]tailnet.Service, 0, len(list))
-	for _, s := range list {
-		out = append(out, tailnet.Service{
-			Name:        s.Name,
-			DisplayName: s.DisplayName,
-			Addrs:       s.Addrs,
-			Comment:     s.Comment,
-			Annotations: s.Annotations,
-			Ports:       s.Ports,
-			Tags:        s.Tags,
-		})
+	for _, object := range list {
+		var s tailnet.Service
+		for key, field := range map[string]any{"name": &s.Name, "comment": &s.Comment, "ports": &s.Ports, "tags": &s.Tags} {
+			raw, ok := object[key]
+			if !ok {
+				continue
+			}
+			if err := json.Unmarshal(raw, field); err != nil {
+				return nil, fmt.Errorf("service field %q: %w", key, err)
+			}
+			delete(object, key)
+		}
+		if len(object) > 0 {
+			s.Other = object
+		}
+		out = append(out, s)
 	}
 	return out, nil
 }
 
 func (a *api) PutService(ctx context.Context, s tailnet.Service) error {
-	return a.c.Services().CreateOrUpdate(ctx, tsclient.Service{
-		Name:        s.Name,
-		DisplayName: s.DisplayName,
-		Addrs:       s.Addrs,
-		Comment:     s.Comment,
-		Annotations: s.Annotations,
-		Ports:       s.Ports,
-		Tags:        s.Tags,
-	})
+	object := map[string]any{"name": s.Name}
+	for key, value := range s.Other {
+		object[key] = value
+	}
+	if s.Comment != "" {
+		object["comment"] = s.Comment
+	}
+	if len(s.Ports) > 0 {
+		object["ports"] = s.Ports
+	}
+	if len(s.Tags) > 0 {
+		object["tags"] = s.Tags
+	}
+	return a.do(ctx, http.MethodPut, "vip-services/"+url.PathEscape(s.Name), object, nil)
 }
 
 func (a *api) DeleteService(ctx context.Context, name string) error {

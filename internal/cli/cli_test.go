@@ -402,11 +402,13 @@ func TestServices(t *testing.T) {
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites(`PUT /vip-services/svc:db {"name":"svc:db","ports":["tcp:5432"]}`)
 
-	// Updating keeps what taildef does not manage, such as the addresses.
+	// Updating keeps what taildef does not manage, such as the addresses,
+	// and also a field that taildef has never heard of.
+	e.server.ServiceExtra = map[string]map[string]any{"svc:web": {"futureField": map[string]any{"kept": true}}}
 	e.server.Writes = nil
 	e.edit("tailnet.yaml", "- tcp:443", "- tcp:443\n      - tcp:80")
 	e.wantExit(cli.ExitOK, "", "apply", "-f", e.config(), "--yes")
-	e.wantWrites(`PUT /vip-services/svc:web {"name":"svc:web","addrs":["100.100.0.1","fd7a::1"],"ports":["tcp:443","tcp:80"],"tags":["tag:web"]}`)
+	e.wantWrites(`PUT /vip-services/svc:web {"addrs":["100.100.0.1","fd7a::1"],"futureField":{"kept":true},"name":"svc:web","ports":["tcp:443","tcp:80"],"tags":["tag:web"]}`)
 
 	// A service the file does not declare is left alone, whoever made it.
 	e.server.Services["svc:other"] = faketailscale.Service{Name: "svc:other", Ports: []string{"tcp:22"}}

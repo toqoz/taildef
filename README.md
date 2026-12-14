@@ -203,7 +203,7 @@ The keys are `account`, `support`, and `security`. Each value is an email addres
 
 `services` is a map from a service name of the form `svc:<name>` to the keys `ports`, `tags`, and `comment`. taildef does not manage a key that a service leaves out. taildef compares `ports` and `tags` without regard to order.
 
-To update a service, taildef writes back the service as it read it, with the managed keys replaced. The update keeps the name, display name, assigned addresses, and annotations. The update does not keep a field that this version of taildef does not know. If any part of the service changes while `taildef apply` waits for confirmation, the apply stops and writes nothing.
+To update a service, taildef writes back the service as it read it, with the managed keys replaced. The update keeps every other field that the API returned, such as the assigned addresses and the annotations, including a field that this version of taildef does not know. If any part of the service changes while `taildef apply` waits for confirmation, the apply stops and writes nothing.
 
 taildef deletes a service only if `prune` lists `services` and the file does not declare the service. See [`prune`](#prune).
 

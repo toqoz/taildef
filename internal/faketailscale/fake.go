@@ -41,6 +41,9 @@ type Server struct {
 	SplitDNS    map[string][]string
 	Contacts    map[string]string
 	Services    map[string]Service
+	// ServiceExtra holds, by service name, fields that the API returns
+	// with a service although Service does not list them.
+	ServiceExtra map[string]map[string]any
 
 	// PolicyValidationError, when set, is returned by policy validation.
 	PolicyValidationError string
@@ -284,9 +287,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.Contacts[kind] = req.Email
 
 	case route == "GET /vip-services":
-		list := []Service{}
-		for _, svc := range s.Services {
-			list = append(list, svc)
+		list := []map[string]any{}
+		for name, svc := range s.Services {
+			object := map[string]any{}
+			data, _ := json.Marshal(svc)
+			json.Unmarshal(data, &object)
+			for key, value := range s.ServiceExtra[name] {
+				object[key] = value
+			}
+			list = append(list, object)
 		}
 		reply(w, map[string]any{"vipServices": list})
 	case strings.HasPrefix(path, "/vip-services/"):
