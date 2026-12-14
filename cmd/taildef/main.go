@@ -13,6 +13,13 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	// The first interrupt cancels the command. After it, the default
+	// behavior is restored, so that a second one ends the process even if
+	// something does not honor the cancellation.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
 	app := cli.App{
 		Stdin:  os.Stdin,
