@@ -374,6 +374,10 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	// would later be applied as if it were the intended state.
 	cfg := config.Config{Version: config.Version, Tailnet: *name}
 	var policy *tailnet.Policy
+	// Keys the API did not return are left out of the file, which makes
+	// them unmanaged. They are reported, so that the gap is not mistaken
+	// for a complete import.
+	var omitted []string
 	if want("policy") {
 		v, err := api.Policy(ctx)
 		if err != nil {
@@ -394,6 +398,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 			return ExitError, fmt.Errorf("read settings: %w", err)
 		}
 		cfg.Settings = &v
+		omitted = append(omitted, unsetKeys("settings", v)...)
 	}
 	if want("dns") {
 		// Asking for every key reads every DNS setting.
@@ -410,6 +415,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 			return ExitError, fmt.Errorf("read contacts: %w", err)
 		}
 		cfg.Contacts = &v
+		omitted = append(omitted, unsetKeys("contacts", v)...)
 	}
 	if want("services") {
 		list, err := api.Services(ctx)
@@ -462,7 +468,23 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	for _, path := range created {
 		fmt.Fprintf(a.Stdout, "wrote %s\n", path)
 	}
+	for _, key := range omitted {
+		fmt.Fprintf(a.Stdout, "note: the API returned no value for %s; it is not in the configuration and stays unmanaged\n", key)
+	}
 	return ExitOK, nil
+}
+
+// unsetKeys lists the nil fields of a section struct by their YAML names.
+func unsetKeys(section string, v any) []string {
+	var keys []string
+	rv := reflect.ValueOf(v)
+	for i := range rv.NumField() {
+		if rv.Field(i).IsNil() {
+			name, _, _ := strings.Cut(rv.Type().Field(i).Tag.Get("yaml"), ",")
+			keys = append(keys, section+"."+name)
+		}
+	}
+	return keys
 }
 
 // writeNew creates path with the given content. It fails with os.ErrExist

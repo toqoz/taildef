@@ -438,7 +438,12 @@ func TestOnlyManagedDNSKeysAreRead(t *testing.T) {
 func TestSettingsMissingFromTheResponseAreNotInvented(t *testing.T) {
 	e := newEnv(t)
 	delete(e.server.Settings, "httpsEnabled")
-	e.importAll()
+	e.server.Contacts["security"] = ""
+	out := e.wantExit(cli.ExitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+	wantContains(t, out, "no value for settings.httpsEnabled", "no value for contacts.security")
+	if n := strings.Count(out, "note:"); n != 2 {
+		t.Errorf("%d notes, want 2:\n%s", n, out)
+	}
 	data, err := os.ReadFile(e.config())
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +455,7 @@ func TestSettingsMissingFromTheResponseAreNotInvented(t *testing.T) {
 
 	// Managing it anyway cannot be compared, so it fails instead of guessing.
 	e.edit("tailnet.yaml", "settings:", "settings:\n  httpsEnabled: false")
-	out := e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
+	out = e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
 	wantContains(t, out, "current value is unknown", "httpsEnabled")
 }
 
