@@ -4,8 +4,10 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
-	"net/http"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,9 @@ import (
 	"testing"
 
 	"github.com/tailscale/hujson"
+
+	"github.com/toqoz/taildef/internal/tailnet"
+	"github.com/toqoz/taildef/internal/tsapi"
 )
 
 // TestSmoke runs the built binary against a real tailnet. It changes the
@@ -24,10 +29,9 @@ import (
 //	TAILDEF_SMOKE_TAILNET=example.ts.net TAILSCALE_API_KEY=... \
 //	    go test -tags smoke -run TestSmoke -count=1 -v ./cmd/taildef
 //
-// The credentials are the ones taildef itself reads. With an API key the
-// test also sends a policy write with a stale ETag. With
-// TAILDEF_SMOKE_CONTACT set to an email address, it changes the security
-// contact to that address, which makes Tailscale send verification mail.
+// The credentials are the ones taildef itself reads. With
+// TAILDEF_SMOKE_CONTACT set to an email address, it changes the three
+// contacts to that address, which makes Tailscale send verification mail.
 func TestSmoke(t *testing.T) {
 	name := os.Getenv("TAILDEF_SMOKE_TAILNET")
 	if name == "" {
@@ -164,23 +168,22 @@ func TestSmoke(t *testing.T) {
 		write(t, config, goodConfig)
 		contains(want(0, "plan", "-f", config), "No changes")
 
-		if key := os.Getenv("TAILSCALE_API_KEY"); key != "" {
-			req, err := http.NewRequest(http.MethodPost, "https://api.tailscale.com/api/v2/tailnet/"+name+"/acl", strings.NewReader(good))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.SetBasicAuth(key, "")
-			req.Header.Set("Content-Type", "application/hujson")
-			req.Header.Set("If-Match", `"stale"`)
-			res, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			res.Body.Close()
-			if res.StatusCode != http.StatusPreconditionFailed {
-				t.Errorf("a policy write with a stale ETag returned %d, want 412", res.StatusCode)
-			}
+		// A write with an ETag that is no longer current must be refused
+		// and reported as a conflict, with any kind of credentials.
+		api, err := tsapi.New(tsapi.Options{
+			Tailnet:           name,
+			APIKey:            os.Getenv("TAILSCALE_API_KEY"),
+			OAuthClientID:     os.Getenv("TAILSCALE_OAUTH_CLIENT_ID"),
+			OAuthClientSecret: os.Getenv("TAILSCALE_OAUTH_CLIENT_SECRET"),
+			IDToken:           os.Getenv("TAILSCALE_ID_TOKEN"),
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
+		if err := api.SetPolicy(context.Background(), good, "stale"); !errors.Is(err, tailnet.ErrPolicyConflict) {
+			t.Errorf("a policy write with a stale ETag: error = %v, want a conflict", err)
+		}
+		contains(want(0, "plan", "-f", config), "No changes")
 	})
 
 	t.Run("services", func(t *testing.T) {
@@ -220,10 +223,64 @@ func TestSmoke(t *testing.T) {
 			t.Skip("TAILDEF_SMOKE_CONTACT is not set")
 		}
 		edit(config, func(s string) string {
-			return regexp.MustCompile(`(?m)^  security: .*$`).ReplaceAllString(s, "  security: "+address)
+			return regexp.MustCompile(`(?m)^  (account|support|security): .*$`).ReplaceAllString(s, "  $1: "+address)
 		})
-		// The new address must be readable before it is verified.
-		applyAndVerify("~ contacts.security")
+		// The new addresses must be readable before they are verified.
+		applyAndVerify("~ contacts.account", "~ contacts.support", "~ contacts.security")
+	})
+
+	t.Run("confirmation prompt", func(t *testing.T) {
+		searchPaths := func(domain string) func(string) string {
+			return func(s string) string {
+				return setSection(s, "dns", "dns:\n  searchPaths:\n    - "+domain+"\n")
+			}
+		}
+		// Answering "yes" applies the plan.
+		edit(config, searchPaths("taildef-smoke-prompt.example.com"))
+		prompt := exec.Command(bin, "apply", "-f", config)
+		prompt.Stdin = strings.NewReader("yes\n")
+		if out, err := prompt.CombinedOutput(); err != nil {
+			t.Fatalf("apply with a prompt: %v\n%s", err, out)
+		}
+		contains(want(0, "plan", "-f", config), "No changes")
+
+		// A change made while the prompt is open stops the apply.
+		edit(config, searchPaths("taildef-smoke-prompt-2.example.com"))
+		elsewhere := filepath.Join(work, "elsewhere.yaml")
+		write(t, elsewhere, searchPaths("taildef-smoke-elsewhere.example.com")(read(t, config)))
+		apply := exec.Command(bin, "apply", "-f", config)
+		stdin, err := apply.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := apply.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		apply.Stderr = &stderr
+		if err := apply.Start(); err != nil {
+			t.Fatal(err)
+		}
+		var shown strings.Builder
+		buf := make([]byte, 4096)
+		for !strings.Contains(shown.String(), "is accepted: ") {
+			n, err := stdout.Read(buf)
+			shown.Write(buf[:n])
+			if err != nil {
+				t.Fatalf("no prompt: %v\n%s%s", err, shown.String(), stderr.String())
+			}
+		}
+		want(0, "apply", "--yes", "-f", elsewhere)
+		io.WriteString(stdin, "yes\n")
+		stdin.Close()
+		io.Copy(io.Discard, stdout)
+		if err := apply.Wait(); err == nil {
+			t.Errorf("the apply went through although the tailnet changed during the prompt")
+		}
+		contains(stderr.String(), "changed since the plan was shown")
+		// What was applied elsewhere is still there.
+		contains(want(0, "plan", "-f", elsewhere), "No changes")
 	})
 
 	t.Run("another tailnet is refused", func(t *testing.T) {

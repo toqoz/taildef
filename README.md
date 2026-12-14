@@ -273,7 +273,7 @@ The API has no transactions. taildef runs the operations in order and stops at t
 
 - More than one tailnet in a configuration file
 - A policy file that is split into several files or generated from a template
-- `dns.overrideLocalDNS` and options for individual resolvers. The API offers them only through an endpoint that is still in alpha.
+- `dns.overrideLocalDNS` and options for individual resolvers. The API offers them only through an endpoint that is still in alpha. taildef does not set them, and its writes to `dns` keep the values that the tailnet already has.
 
 ## Development
 
@@ -291,7 +291,7 @@ TAILDEF_SMOKE_TAILNET=example.ts.net TAILSCALE_API_KEY=tskey-api-... \
 	go test -tags smoke -run TestSmoke -count=1 -v ./cmd/taildef
 ```
 
-To also change the security contact, set `TAILDEF_SMOKE_CONTACT` to an email address. Tailscale then sends verification mail to that address.
+To also change the three contacts, set `TAILDEF_SMOKE_CONTACT` to an email address. Tailscale then sends verification mail to that address.
 
 ## License
 
