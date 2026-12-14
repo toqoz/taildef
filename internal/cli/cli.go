@@ -295,7 +295,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	policyPath := filepath.Join(*out, "policy.hujson")
 	// Checked before any request, and enforced again when writing.
 	for _, p := range []string{configPath, policyPath} {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := os.Lstat(p); err == nil {
 			return ExitError, fmt.Errorf("%s already exists; import only writes new files", p)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return ExitError, err
@@ -377,7 +377,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 
 	// Files are only ever created, never replaced: an import that fails
 	// halfway cannot leave a configuration next to the policy of another
-	// tailnet. What this run created is removed again if it cannot finish.
+	// tailnet. Only what this run created is removed if it cannot finish.
 	files := []struct {
 		path string
 		data []byte
@@ -390,19 +390,13 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	}
 	var created []string
 	for _, f := range files {
-		err := writeNew(f.path, f.data)
-		if err == nil {
-			created = append(created, f.path)
-			continue
+		if err := writeNew(f.path, f.data); err != nil {
+			for _, path := range created {
+				os.Remove(path)
+			}
+			return ExitError, err
 		}
-		if !errors.Is(err, os.ErrExist) {
-			// A partially written file is ours as well.
-			created = append(created, f.path)
-		}
-		for _, path := range created {
-			os.Remove(path)
-		}
-		return ExitError, err
+		created = append(created, f.path)
 	}
 	for _, path := range created {
 		fmt.Fprintf(a.Stdout, "wrote %s\n", path)
@@ -410,8 +404,8 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	return ExitOK, nil
 }
 
-// writeNew creates path with the given content and fails with os.ErrExist
-// if it is already there.
+// writeNew creates path with the given content. It fails with os.ErrExist
+// if something is already there, and leaves nothing behind when it fails.
 func writeNew(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -420,6 +414,9 @@ func writeNew(path string, data []byte) error {
 	_, err = f.Write(data)
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err != nil {
+		os.Remove(path)
 	}
 	return err
 }

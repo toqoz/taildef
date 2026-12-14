@@ -503,3 +503,12 @@ func TestDNSResponsesWithoutTheirKeyAreNotReadAsEmpty(t *testing.T) {
 		t.Errorf("the failed import left %d file(s) behind", len(entries))
 	}
 }
+
+func TestImportDoesNotFollowADanglingLink(t *testing.T) {
+	e := newEnv(t)
+	if err := os.Symlink(filepath.Join(e.dir, "missing"), filepath.Join(e.dir, "policy.hujson")); err != nil {
+		t.Fatal(err)
+	}
+	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "settings")
+	wantContains(t, out, "already exists")
+}
