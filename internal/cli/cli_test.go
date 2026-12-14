@@ -194,7 +194,7 @@ func TestApplyRequiresConfirmation(t *testing.T) {
 	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
 
 	out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config())
-	wantContains(t, out, "no confirmation given")
+	wantContains(t, out, "is accepted: \nerror: no confirmation given")
 	out = e.wantExit(cli.ExitError, "y\n", "apply", "-f", e.config())
 	wantContains(t, out, "apply cancelled")
 	e.wantWrites()

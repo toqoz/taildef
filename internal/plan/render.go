@@ -109,8 +109,8 @@ func renderOwnership(w io.Writer, old map[string]string) {
 	if had {
 		from = quote(previous)
 	}
-	fmt.Fprintf(w, "    %s: %s -> %s; taildef will delete this service when it is removed from the configuration\n",
-		tailnet.ManagedAnnotation, from, quote(tailnet.ManagedAnnotationValue))
+	fmt.Fprintf(w, "    %s: %s -> %s\n", tailnet.ManagedAnnotation, from, quote(tailnet.ManagedAnnotationValue))
+	fmt.Fprintln(w, "      taildef deletes a service with this annotation when the file no longer declares it")
 }
 
 func list(v []string) string {

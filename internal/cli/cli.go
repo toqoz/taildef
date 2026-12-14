@@ -69,6 +69,10 @@ func (a App) Run(ctx context.Context, args []string) int {
 	case "apply":
 		run = a.runApply
 	case "version":
+		if len(args) > 1 {
+			fmt.Fprintf(a.Stderr, "taildef version takes no arguments\n\n%s", usage)
+			return ExitError
+		}
 		version := "unknown"
 		if info, ok := debug.ReadBuildInfo(); ok {
 			version = info.Main.Version
@@ -325,6 +329,12 @@ func (a App) readLine(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", errors.New("apply cancelled")
 	case r := <-done:
+		if r.err != nil {
+			// The input ended without a line break, so the cursor is
+			// still behind the prompt. Whatever is printed next starts on
+			// a line of its own.
+			fmt.Fprintln(a.Stdout)
+		}
 		if r.err != nil && r.line == "" {
 			return "", errors.New("no confirmation given; pass --yes to apply without a prompt")
 		}
