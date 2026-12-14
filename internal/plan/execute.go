@@ -128,7 +128,7 @@ func Execute(ctx context.Context, api *tsapi.Client, ops []Op) []Result {
 		results[i] = Result{Op: op}
 	}
 	for i, op := range ops {
-		if err := execute(ctx, api, op); err != nil {
+		if err := op.apply(ctx, api); err != nil {
 			results[i].Status, results[i].Err = Failed, err
 			break
 		}
@@ -137,27 +137,38 @@ func Execute(ctx context.Context, api *tsapi.Client, ops []Op) []Result {
 	return results
 }
 
-func execute(ctx context.Context, api *tsapi.Client, op Op) error {
-	switch op := op.(type) {
-	case PolicyUpdate:
-		return api.SetPolicy(ctx, op.New, op.ETag)
-	case SettingsUpdate:
-		return api.UpdateSettings(ctx, op.Patch)
-	case MagicDNSUpdate:
-		return api.SetMagicDNS(ctx, op.New)
-	case NameserversUpdate:
-		return api.SetNameservers(ctx, op.New)
-	case SearchPathsUpdate:
-		return api.SetSearchPaths(ctx, op.New)
-	case SplitDNSUpdate:
-		return api.UpdateSplitDNS(ctx, op.Patch)
-	case ContactUpdate:
-		return api.SetContact(ctx, op.Kind, op.New)
-	case ServicePut:
-		return api.PutService(ctx, op.New)
-	case ServiceDelete:
-		return api.DeleteService(ctx, op.Old.Name)
-	default:
-		return fmt.Errorf("unknown operation %T", op)
-	}
+func (o PolicyUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.SetPolicy(ctx, o.New, o.ETag)
+}
+
+func (o SettingsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.UpdateSettings(ctx, o.Patch)
+}
+
+func (o MagicDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.SetMagicDNS(ctx, o.New)
+}
+
+func (o NameserversUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.SetNameservers(ctx, o.New)
+}
+
+func (o SearchPathsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.SetSearchPaths(ctx, o.New)
+}
+
+func (o SplitDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.UpdateSplitDNS(ctx, o.Patch)
+}
+
+func (o ContactUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.SetContact(ctx, o.Kind, o.New)
+}
+
+func (o ServicePut) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.PutService(ctx, o.New)
+}
+
+func (o ServiceDelete) apply(ctx context.Context, api *tsapi.Client) error {
+	return api.DeleteService(ctx, o.Old.Name)
 }

@@ -3,8 +3,10 @@
 package plan
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
+	"github.com/toqoz/taildef/internal/tsapi"
 )
 
 // State is the current state of the sections a configuration manages. A nil
@@ -39,14 +42,7 @@ func (p Plan) Empty() bool { return len(p.Ops) == 0 }
 func (p Plan) Changes() int {
 	n := 0
 	for _, op := range p.Ops {
-		switch op := op.(type) {
-		case SettingsUpdate:
-			n += len(op.Changes)
-		case SplitDNSUpdate:
-			n += len(op.Patch)
-		default:
-			n++
-		}
+		n += op.changes()
 	}
 	return n
 }
@@ -58,9 +54,17 @@ type FieldChange struct {
 }
 
 // Op is one write to the API. The concrete types below are the full set.
+// The unexported methods keep it that way: a new operation does not compile
+// until it can count, show and apply itself.
 type Op interface {
 	// Target names what the operation changes, for display.
 	Target() string
+	// changes is the number of changes the operation shows.
+	changes() int
+	// render writes the operation with the values it changes.
+	render(w io.Writer)
+	// apply sends the operation to the API.
+	apply(ctx context.Context, api *tsapi.Client) error
 }
 
 type (
@@ -105,6 +109,16 @@ func (SplitDNSUpdate) Target() string    { return "dns.splitDNS" }
 func (o ContactUpdate) Target() string   { return "contacts." + o.Kind }
 func (o ServicePut) Target() string      { return fmt.Sprintf("services[%q]", o.New.Name) }
 func (o ServiceDelete) Target() string   { return fmt.Sprintf("services[%q]", o.Old.Name) }
+
+func (PolicyUpdate) changes() int      { return 1 }
+func (o SettingsUpdate) changes() int  { return len(o.Changes) }
+func (MagicDNSUpdate) changes() int    { return 1 }
+func (NameserversUpdate) changes() int { return 1 }
+func (SearchPathsUpdate) changes() int { return 1 }
+func (o SplitDNSUpdate) changes() int  { return len(o.Patch) }
+func (ContactUpdate) changes() int     { return 1 }
+func (ServicePut) changes() int        { return 1 }
+func (ServiceDelete) changes() int     { return 1 }
 
 // Build computes the operations needed to make state match cfg. It is pure:
 // it reads nothing but its arguments. Every section cfg manages must be

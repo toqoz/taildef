@@ -36,6 +36,41 @@ func TestBuildSettingsPatchesOnlyChangedManagedFields(t *testing.T) {
 	}
 }
 
+func TestDiffSettingsCoversEveryField(t *testing.T) {
+	typ := reflect.TypeFor[tailnet.Settings]()
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+
+		// Only this field is managed, and it differs from the tailnet.
+		changed := reflect.New(field.Type.Elem())
+		switch changed.Elem().Kind() {
+		case reflect.Bool:
+			changed.Elem().SetBool(true)
+		case reflect.Int:
+			changed.Elem().SetInt(1)
+		case reflect.String:
+			changed.Elem().SetString("changed")
+		default:
+			t.Fatalf("%s: this test cannot make a %s differ", name, field.Type)
+		}
+		var want, have tailnet.Settings
+		reflect.ValueOf(&want).Elem().Field(i).Set(changed)
+		reflect.ValueOf(&have).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
+
+		op, err := diffSettings(want, have)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(op.Changes) != 1 || op.Changes[0].Name != name {
+			t.Errorf("%s: changes = %+v, want this field alone; diffSettings must list every field of Settings", name, op.Changes)
+		}
+		if reflect.ValueOf(op.Patch).Field(i).IsNil() {
+			t.Errorf("%s: the change is not in the patch", name)
+		}
+	}
+}
+
 func TestBuildFailsOnUnknownCurrentValue(t *testing.T) {
 	cfg := &config.Config{Settings: &tailnet.Settings{RouteSelection: new("regional-routing")}}
 	if _, err := Build(cfg, State{Settings: &tailnet.Settings{}}); err == nil || !strings.Contains(err.Error(), "routeSelection") {

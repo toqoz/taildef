@@ -12,7 +12,7 @@ import (
 // Render writes a human-readable description of the plan.
 func Render(w io.Writer, p Plan) {
 	for _, op := range p.Ops {
-		RenderOp(w, op)
+		op.render(w)
 	}
 	if p.Empty() {
 		fmt.Fprintln(w, "No changes. The tailnet matches the configuration.")
@@ -21,73 +21,90 @@ func Render(w io.Writer, p Plan) {
 	fmt.Fprintf(w, "\n%d change(s) to apply.\n", p.Changes())
 }
 
-// RenderOp writes one operation with the values it changes.
-func RenderOp(w io.Writer, op Op) {
-	line := func(format string, args ...any) {
-		fmt.Fprintf(w, "    "+format+"\n", args...)
+// Each operation writes itself as a header line and the values it changes.
+
+func header(w io.Writer, mark string, op Op) {
+	fmt.Fprintf(w, "%s %s\n", mark, op.Target())
+}
+
+func line(w io.Writer, format string, args ...any) {
+	fmt.Fprintf(w, "    "+format+"\n", args...)
+}
+
+func (o PolicyUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	for _, l := range unifiedDiff(formatPolicy(o.Old), formatPolicy(o.New), 3) {
+		line(w, "%s", l)
 	}
-	switch op := op.(type) {
-	case PolicyUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		for _, l := range unifiedDiff(formatPolicy(op.Old), formatPolicy(op.New), 3) {
-			line("%s", l)
-		}
-	case SettingsUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		for _, c := range op.Changes {
-			line("%s: %s -> %s", c.Name, c.Old, c.New)
-		}
-	case MagicDNSUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		line("%t -> %t", op.Old, op.New)
-	case NameserversUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		line("%s -> %s", list(op.Old), list(op.New))
-	case SearchPathsUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		line("%s -> %s", list(op.Old), list(op.New))
-	case SplitDNSUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		for _, domain := range slices.Sorted(maps.Keys(op.Patch)) {
-			old, existed := op.Old[domain]
-			switch servers := op.Patch[domain]; {
-			case servers == nil:
-				line("- %s: %s (not declared)", domain, list(old))
-			case !existed:
-				line("+ %s: %s", domain, list(servers))
-			default:
-				line("~ %s: %s -> %s", domain, list(old), list(servers))
-			}
-		}
-	case ContactUpdate:
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		line("%s -> %s", quote(op.Old), quote(op.New))
-	case ServicePut:
-		if op.Old == nil {
-			fmt.Fprintf(w, "+ %s\n", op.Target())
-			line("ports: %s", list(op.New.Ports))
-			line("tags: %s", list(op.New.Tags))
-			line("comment: %s", quote(op.New.Comment))
-			return
-		}
-		fmt.Fprintf(w, "~ %s\n", op.Target())
-		if !sameSet(op.Old.Ports, op.New.Ports) {
-			line("ports: %s -> %s", list(op.Old.Ports), list(op.New.Ports))
-		}
-		if !sameSet(op.Old.Tags, op.New.Tags) {
-			line("tags: %s -> %s", list(op.Old.Tags), list(op.New.Tags))
-		}
-		if op.Old.Comment != op.New.Comment {
-			line("comment: %s -> %s", quote(op.Old.Comment), quote(op.New.Comment))
-		}
-	case ServiceDelete:
-		fmt.Fprintf(w, "- %s (not declared)\n", op.Target())
-		line("ports: %s", list(op.Old.Ports))
-		line("tags: %s", list(op.Old.Tags))
-		line("comment: %s", quote(op.Old.Comment))
-	default:
-		fmt.Fprintf(w, "? %s\n", op.Target())
+}
+
+func (o SettingsUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	for _, c := range o.Changes {
+		line(w, "%s: %s -> %s", c.Name, c.Old, c.New)
 	}
+}
+
+func (o MagicDNSUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	line(w, "%t -> %t", o.Old, o.New)
+}
+
+func (o NameserversUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	line(w, "%s -> %s", list(o.Old), list(o.New))
+}
+
+func (o SearchPathsUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	line(w, "%s -> %s", list(o.Old), list(o.New))
+}
+
+func (o SplitDNSUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	for _, domain := range slices.Sorted(maps.Keys(o.Patch)) {
+		old, existed := o.Old[domain]
+		switch servers := o.Patch[domain]; {
+		case servers == nil:
+			line(w, "- %s: %s (not declared)", domain, list(old))
+		case !existed:
+			line(w, "+ %s: %s", domain, list(servers))
+		default:
+			line(w, "~ %s: %s -> %s", domain, list(old), list(servers))
+		}
+	}
+}
+
+func (o ContactUpdate) render(w io.Writer) {
+	header(w, "~", o)
+	line(w, "%s -> %s", quote(o.Old), quote(o.New))
+}
+
+func (o ServicePut) render(w io.Writer) {
+	if o.Old == nil {
+		header(w, "+", o)
+		line(w, "ports: %s", list(o.New.Ports))
+		line(w, "tags: %s", list(o.New.Tags))
+		line(w, "comment: %s", quote(o.New.Comment))
+		return
+	}
+	header(w, "~", o)
+	if !sameSet(o.Old.Ports, o.New.Ports) {
+		line(w, "ports: %s -> %s", list(o.Old.Ports), list(o.New.Ports))
+	}
+	if !sameSet(o.Old.Tags, o.New.Tags) {
+		line(w, "tags: %s -> %s", list(o.Old.Tags), list(o.New.Tags))
+	}
+	if o.Old.Comment != o.New.Comment {
+		line(w, "comment: %s -> %s", quote(o.Old.Comment), quote(o.New.Comment))
+	}
+}
+
+func (o ServiceDelete) render(w io.Writer) {
+	fmt.Fprintf(w, "- %s (not declared)\n", o.Target())
+	line(w, "ports: %s", list(o.Old.Ports))
+	line(w, "tags: %s", list(o.Old.Tags))
+	line(w, "comment: %s", quote(o.Old.Comment))
 }
 
 func list(v []string) string {
