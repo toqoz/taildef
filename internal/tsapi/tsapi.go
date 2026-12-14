@@ -163,7 +163,7 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) error {
 		return err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		apiErr := tsclient.APIError{Status: res.StatusCode}
+		var apiErr tsclient.APIError
 		if json.Unmarshal(data, &apiErr) != nil || apiErr.Message == "" {
 			apiErr.Message = http.StatusText(res.StatusCode)
 		}
