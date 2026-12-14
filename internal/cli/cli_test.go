@@ -369,3 +369,26 @@ func TestValidateIsOffline(t *testing.T) {
 	e.edit("policy.hujson", "{", "{{")
 	e.wantExit(cli.ExitError, "", "validate", "-f", e.config())
 }
+
+func TestFailedImportLeavesExistingFilesAlone(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	before, err := os.ReadFile(filepath.Join(e.dir, "policy.hujson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.server.ReplacePolicy("{}")
+	if err := os.Chmod(e.dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(e.dir, 0o755) })
+
+	e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--force")
+	after, err := os.ReadFile(filepath.Join(e.dir, "policy.hujson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("the policy file was replaced by an import that failed")
+	}
+}

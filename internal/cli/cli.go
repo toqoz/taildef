@@ -335,20 +335,83 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return ExitError, err
 	}
+	// What is written must be loadable, or the next command would reject
+	// the import's own output.
+	if _, err := config.Parse(data); err != nil {
+		return ExitError, fmt.Errorf("the imported state is not a valid configuration: %w", err)
+	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		return ExitError, err
 	}
+
+	// The two files belong together: a configuration next to the policy of
+	// another tailnet would apply that policy to the wrong one. Both are
+	// written completely under temporary names before either is published.
+	files := []struct {
+		path string
+		data []byte
+	}{{configPath, data}}
 	if policy != nil {
-		if err := os.WriteFile(policyPath, []byte(policy.HuJSON), 0o644); err != nil {
+		files = append(files, struct {
+			path string
+			data []byte
+		}{policyPath, []byte(policy.HuJSON)})
+	}
+	var staged []string
+	defer func() {
+		for _, tmp := range staged {
+			os.Remove(tmp)
+		}
+	}()
+	for _, f := range files {
+		tmp, err := stage(f.path, f.data)
+		if err != nil {
 			return ExitError, err
 		}
-		fmt.Fprintf(a.Stdout, "wrote %s\n", policyPath)
+		staged = append(staged, tmp)
 	}
-	if err := os.WriteFile(configPath, data, 0o644); err != nil {
-		return ExitError, err
+	for i, f := range files {
+		if err := publish(staged[i], f.path, *force); err != nil {
+			return ExitError, err
+		}
+		fmt.Fprintf(a.Stdout, "wrote %s\n", f.path)
 	}
-	fmt.Fprintf(a.Stdout, "wrote %s\n", configPath)
 	return ExitOK, nil
+}
+
+// stage writes data to a temporary file next to path and returns its name.
+func stage(path string, data []byte) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return "", err
+	}
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
+}
+
+// publish moves a staged file into place. Without overwrite it fails if
+// path exists, atomically, so that concurrent imports cannot mix outputs.
+func publish(tmp, path string, overwrite bool) error {
+	if overwrite {
+		return os.Rename(tmp, path)
+	}
+	if err := os.Link(tmp, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("%s already exists; pass --force to overwrite", path)
+		}
+		return err
+	}
+	return nil
 }
 
 func orEmpty(v []string) []string {
