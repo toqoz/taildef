@@ -121,8 +121,8 @@ func (c *Config) validate() error {
 	}
 	// The tailnet is named explicitly so that credentials for another
 	// tailnet are rejected by the API instead of silently applied.
-	if c.Tailnet == "" || c.Tailnet == "-" {
-		fail("tailnet: must name the tailnet explicitly")
+	if err := tailnet.CheckName(c.Tailnet); err != nil {
+		fail("tailnet: %v", err)
 	}
 	if c.Policy != nil && *c.Policy == "" {
 		fail("policy: must not be empty")

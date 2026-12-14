@@ -370,16 +370,26 @@ func TestServices(t *testing.T) {
 	}
 }
 
-func TestWrongTailnetOrCredentialsAreRejected(t *testing.T) {
+func TestRequestsGoToTheNamedTailnetOnly(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
-	e.edit("tailnet.yaml", "tailnet: example.com", "tailnet: other.example.com")
-	e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
+	e.server.Reads = nil
 
-	e.edit("tailnet.yaml", "tailnet: other.example.com", "tailnet: example.com")
-	e.apiKey = "tskey-api-wrong"
-	e.wantExit(cli.ExitError, "", "plan", "-f", e.config())
-	e.wantWrites()
+	// Another tailnet's name is sent as written, and the server refuses it.
+	e.edit("tailnet.yaml", "tailnet: example.com", "tailnet: other.example.com")
+	e.wantExit(cli.ExitError, "", "apply", "-f", e.config(), "--yes")
+
+	// A name that would resolve to another path is never sent at all.
+	for _, name := range []string{"example.com/../-", "example.com%2F..%2F-", "..", "-"} {
+		e.edit("tailnet.yaml", "tailnet: other.example.com", "tailnet: \""+name+"\"")
+		out := e.wantExit(cli.ExitError, "", "apply", "-f", e.config(), "--yes")
+		wantContains(t, out, "tailnet: must")
+		e.wantExit(cli.ExitError, "", "import", "--tailnet", name, "--out", t.TempDir())
+		e.edit("tailnet.yaml", "tailnet: \""+name+"\"", "tailnet: other.example.com")
+	}
+	if len(e.server.Reads) != 0 || len(e.server.Writes) != 0 {
+		t.Errorf("requests were handled: reads %q, writes %q", e.server.Reads, e.server.Writes)
+	}
 }
 
 func TestValidateIsOffline(t *testing.T) {

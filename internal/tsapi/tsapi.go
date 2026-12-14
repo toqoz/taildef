@@ -37,8 +37,8 @@ type Options struct {
 // by name, so credentials that belong to another tailnet are rejected by the
 // server.
 func New(opts Options) (tailnet.API, error) {
-	if opts.Tailnet == "" || opts.Tailnet == "-" {
-		return nil, errors.New("tailnet must be named explicitly")
+	if err := tailnet.CheckName(opts.Tailnet); err != nil {
+		return nil, fmt.Errorf("tailnet: %w", err)
 	}
 	c := &tsclient.Client{
 		Tailnet:   opts.Tailnet,
@@ -192,7 +192,7 @@ func (a *api) do(ctx context.Context, method, path string, in, out any) error {
 		}
 		body = bytes.NewReader(data)
 	}
-	u := a.c.BaseURL.JoinPath("api", "v2", "tailnet", a.c.Tailnet, path)
+	u := a.c.BaseURL.JoinPath("api", "v2", "tailnet", url.PathEscape(a.c.Tailnet), path)
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return err

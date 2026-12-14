@@ -5,6 +5,7 @@ package tailnet
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // ManagedAnnotation marks a service that taildef has written. Only marked
@@ -13,6 +14,25 @@ const (
 	ManagedAnnotation      = "taildef/managed"
 	ManagedAnnotationValue = "true"
 )
+
+// CheckName reports whether name can identify a tailnet in a request. The
+// name becomes a URL path segment, so anything that could address another
+// path is refused, as is "-", which means "whichever tailnet the credentials
+// belong to".
+func CheckName(name string) error {
+	if name == "" || name == "-" || name == "." || name == ".." {
+		return errors.New("must name the tailnet explicitly")
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '-', r == '_', r == '@':
+		default:
+			return fmt.Errorf("must not contain %q", r)
+		}
+	}
+	return nil
+}
 
 // ErrPolicyConflict reports that the policy file changed on the server after
 // it was read.
