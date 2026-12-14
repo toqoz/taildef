@@ -246,8 +246,24 @@ func TestPolicyChange(t *testing.T) {
 func TestPolicyWhitespaceIsNotADiff(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
-	e.edit("policy.hujson", `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, `{"src": ["*"],   "dst": ["*"], "ip": ["*"]}`)
+	// Spaces, line breaks that change how the file would be formatted, and
+	// a trailing comma.
+	e.edit("policy.hujson", `{"src": ["*"], "dst": ["*"], "ip": ["*"]}`, "{\n\"src\":   [\"*\"],\n\n\"dst\": [\"*\",],\n \"ip\": [\"*\"]}")
 	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+
+	// A comment is content.
+	e.edit("policy.hujson", "\"dst\":", "/* why */ \"dst\":")
+	e.wantExit(cli.ExitDiff, "", "plan", "-f", e.config())
+}
+
+func TestImportRejectsAnUnreadablePolicy(t *testing.T) {
+	e := newEnv(t)
+	e.server.Policy = ""
+	out := e.wantExit(cli.ExitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
+	wantContains(t, out, "invalid policy file")
+	if entries, _ := os.ReadDir(e.dir); len(entries) != 0 {
+		t.Errorf("the failed import left %d file(s) behind", len(entries))
+	}
 }
 
 func TestFailedPolicyTestsBlockEveryChange(t *testing.T) {

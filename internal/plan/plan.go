@@ -3,6 +3,7 @@
 package plan
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -157,14 +158,65 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 	return p, nil
 }
 
-// policyEqual ignores differences in whitespace only, so that reformatting
-// on either side does not produce a permanent diff. Comments are compared.
+// policyEqual ignores whitespace between tokens and trailing commas, so
+// that reformatting on either side does not produce a permanent diff.
+// Comments are compared.
 func policyEqual(a, b string) bool {
-	return formatPolicy(a) == formatPolicy(b)
+	return canonicalPolicy(a) == canonicalPolicy(b)
 }
 
-// formatPolicy returns the canonical formatting of a policy file, or the
-// input itself when it cannot be parsed.
+// canonicalPolicy returns the policy with every piece of whitespace between
+// tokens removed, or the input itself when it cannot be parsed.
+func canonicalPolicy(s string) string {
+	v, err := hujson.Parse([]byte(s))
+	if err != nil {
+		return s
+	}
+	stripWhitespace(&v)
+	return string(v.Pack())
+}
+
+func stripWhitespace(v *hujson.Value) {
+	v.BeforeExtra = commentsOnly(v.BeforeExtra)
+	v.AfterExtra = commentsOnly(v.AfterExtra)
+	switch c := v.Value.(type) {
+	case *hujson.Object:
+		for i := range c.Members {
+			stripWhitespace(&c.Members[i].Name)
+			stripWhitespace(&c.Members[i].Value)
+		}
+		c.AfterExtra = commentsOnly(c.AfterExtra)
+	case *hujson.Array:
+		for i := range c.Elements {
+			stripWhitespace(&c.Elements[i])
+		}
+		c.AfterExtra = commentsOnly(c.AfterExtra)
+	}
+}
+
+// commentsOnly returns the comments of the whitespace and comments between
+// two tokens, or nil when there are none.
+func commentsOnly(extra hujson.Extra) hujson.Extra {
+	var out hujson.Extra
+	for len(extra) > 0 {
+		switch {
+		case bytes.HasPrefix(extra, []byte("//")):
+			line, rest, _ := bytes.Cut(extra, []byte("\n"))
+			out = append(append(out, bytes.TrimRight(line, " \t\r")...), '\n')
+			extra = rest
+		case bytes.HasPrefix(extra, []byte("/*")):
+			end := bytes.Index(extra, []byte("*/")) + 2
+			out = append(out, extra[:end]...)
+			extra = extra[end:]
+		default:
+			extra = extra[1:]
+		}
+	}
+	return out
+}
+
+// formatPolicy returns the policy in standard formatting for display, or
+// the input itself when it cannot be parsed.
 func formatPolicy(s string) string {
 	v, err := hujson.Parse([]byte(s))
 	if err != nil {

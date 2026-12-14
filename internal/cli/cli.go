@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tailscale/hujson"
+
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/plan"
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -314,6 +316,11 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		v, err := api.Policy(ctx)
 		if err != nil {
 			return ExitError, fmt.Errorf("read policy: %w", err)
+		}
+		// Checked like the loader would, so that the import never writes
+		// a policy file the next command rejects.
+		if _, err := hujson.Parse([]byte(v.HuJSON)); err != nil {
+			return ExitError, fmt.Errorf("read policy: the API returned an invalid policy file: %w", err)
 		}
 		policy = &v
 		rel := "policy.hujson"
