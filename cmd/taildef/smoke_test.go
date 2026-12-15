@@ -150,6 +150,21 @@ func TestSmoke(t *testing.T) {
 		applyAndVerify(t, "devicesKeyDurationDays", "adminConsoleSessionTimeoutMinutes", "aclsExternalLink", "devicesApprovalOn", "devicesAutoUpdatesOn")
 	})
 
+	// 0 turns the session timeout off, and the API then leaves the setting
+	// out of what it returns. Reading that as 0 relies on the scope that
+	// reads devicesKeyDurationDays also reading the timeout.
+	t.Run("session timeout turned off", func(t *testing.T) {
+		timeout := regexp.MustCompile(`adminConsoleSessionTimeoutMinutes: \d+`)
+		edit(t, config, func(s string) string {
+			return timeout.ReplaceAllString(s, "adminConsoleSessionTimeoutMinutes: 0")
+		})
+		applyAndVerify(t, "adminConsoleSessionTimeoutMinutes", "-> 0\n")
+		edit(t, config, func(s string) string {
+			return timeout.ReplaceAllString(s, "adminConsoleSessionTimeoutMinutes: 2880")
+		})
+		applyAndVerify(t, "adminConsoleSessionTimeoutMinutes: 0 -> 2880")
+	})
+
 	t.Run("dns", func(t *testing.T) {
 		edit(t, config, func(s string) string {
 			return setSection(s, "dns", "dns:\n  magicDNS: true\n  nameservers:\n    - 1.1.1.1\n    - 9.9.9.9\n  searchPaths:\n    - taildef-smoke.example.com\n  splitDNS:\n    taildef-smoke.example.com:\n      - 10.0.0.53\n")
