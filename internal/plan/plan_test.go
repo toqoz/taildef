@@ -160,44 +160,69 @@ func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+func TestPlanSaysWhenAPolicyDiffIsShownWhole(t *testing.T) {
+	small := Plan{ops: []op{policyUpdate{Old: "{\n\t\"a\": 1,\n}\n", New: "{\n\t\"a\": 2,\n}\n"}}}
+	if out := small.Render(); strings.Contains(out, "too large") {
+		t.Errorf("a small diff carries the note:\n%s", out)
+	}
+	large := Plan{ops: []op{policyUpdate{Old: lines(5000, "a "), New: lines(5000, "b ")}}}
+	if out := large.Render(); !strings.Contains(out, "note: the changed part is too large to compare line by line") {
+		t.Errorf("the plan does not say why everything is shown as replaced:\n%.300s", out)
+	}
+}
+
+// diffLines is unifiedDiff without the report of how it compared.
+func diffLines(a, b string, context int) []string {
+	lines, _ := unifiedDiff(a, b, context)
+	return lines
+}
+
 func TestUnifiedDiff(t *testing.T) {
 	a := "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
 	b := "1\n2\n3\n4\nfive\n6\n7\n8\n9\nten\n"
-	got := strings.Join(unifiedDiff(a, b, 1), "\n")
+	got := strings.Join(diffLines(a, b, 1), "\n")
 	want := "@@ -4 +4 @@\n  4\n- 5\n+ five\n  6\n@@ -9 +9 @@\n  9\n+ ten"
 	if got != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
 	}
 	// A missing final newline is a visible difference.
-	if d := strings.Join(unifiedDiff("{}\n", "{}", 0), "\n"); d != "@@ -1 +1 @@\n- {}\n+ {}  <- no newline at end of file" {
+	if d := strings.Join(diffLines("{}\n", "{}", 0), "\n"); d != "@@ -1 +1 @@\n- {}\n+ {}  <- no newline at end of file" {
 		t.Errorf("diff of a removed final newline = %q", d)
 	}
 	// The marker is not part of the compared text.
-	if d := unifiedDiff("x  <- no newline at end of file\n", "x", 0); len(d) != 3 {
+	if d := diffLines("x  <- no newline at end of file\n", "x", 0); len(d) != 3 {
 		t.Errorf("diff = %q, want the two lines shown as different", d)
 	}
-	if d := unifiedDiff(a, a, 3); len(d) != 0 {
+	if d := diffLines(a, a, 3); len(d) != 0 {
 		t.Errorf("diff of equal inputs = %q", d)
 	}
 }
 
-func TestUnifiedDiffOfLargeInputsIsBounded(t *testing.T) {
-	lines := func(n int, prefix string) string {
-		var b strings.Builder
-		for i := range n {
-			b.WriteString(prefix + strconv.Itoa(i) + "\n")
-		}
-		return b.String()
+// lines returns n numbered lines that start with prefix.
+func lines(n int, prefix string) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(prefix + strconv.Itoa(i) + "\n")
 	}
+	return b.String()
+}
+
+func TestUnifiedDiffOfLargeInputsIsBounded(t *testing.T) {
 	// A small edit in a large file aligns only the changed region.
 	big := lines(50000, "line ")
-	got := unifiedDiff(big, strings.Replace(big, "line 25000\n", "changed\n", 1), 1)
+	got := diffLines(big, strings.Replace(big, "line 25000\n", "changed\n", 1), 1)
 	want := []string{"@@ -25000 +25000 @@", "  line 24999", "- line 25000", "+ changed", "  line 25001"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("diff = %q, want %q", got, want)
 	}
 	// Two unrelated large files are shown as replaced, without a table.
-	if got := unifiedDiff(lines(5000, "a "), lines(5000, "b "), 0); len(got) != 10001 {
+	if _, whole := unifiedDiff(lines(5000, "a "), lines(5000, "b "), 0); !whole {
+		t.Errorf("a part too large to align was not reported as shown whole")
+	}
+	if _, whole := unifiedDiff("a\nb\n", "a\nc\n", 0); whole {
+		t.Errorf("a small diff was reported as shown whole")
+	}
+	if got := diffLines(lines(5000, "a "), lines(5000, "b "), 0); len(got) != 10001 {
 		t.Errorf("diff has %d lines, want 10001", len(got))
 	}
 }

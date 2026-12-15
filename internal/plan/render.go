@@ -64,7 +64,13 @@ func isControl(r rune) bool {
 
 func (o policyUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
-	for _, l := range unifiedDiff(formatPolicy(o.Old), formatPolicy(o.New), 3) {
+	lines, whole := unifiedDiff(formatPolicy(o.Old), formatPolicy(o.New), 3)
+	if whole {
+		// Without this, a small edit would look like a rewrite for no
+		// stated reason.
+		line(w, "note: the changed part is too large to compare line by line; it is shown as removed and added as a whole")
+	}
+	for _, l := range lines {
 		line(w, "%s", l)
 	}
 }
@@ -155,8 +161,9 @@ func quote(s string) string {
 const maxDiffCells = 4 << 20
 
 // unifiedDiff returns the line diff of a and b with the given number of
-// context lines around each change.
-func unifiedDiff(a, b string, context int) []string {
+// context lines around each change. whole reports that the changed part was
+// too large to align, and is shown as removed and added as a whole.
+func unifiedDiff(a, b string, context int) (lines []string, whole bool) {
 	x, y := splitLines(a), splitLines(b)
 
 	// The table below needs len(x)*len(y) cells. Lines shared at both ends
@@ -183,6 +190,7 @@ func unifiedDiff(a, b string, context int) []string {
 	}
 	if len(x)*len(y) > maxDiffCells {
 		// Too large to align: show the region as replaced as a whole.
+		whole = true
 		for _, l := range x {
 			edits = append(edits, edit{'-', l})
 		}
@@ -263,7 +271,7 @@ func unifiedDiff(a, b string, context int) []string {
 			newLine++
 		}
 	}
-	return out
+	return out, whole
 }
 
 // splitLines splits s into lines that keep their newline, so that a last

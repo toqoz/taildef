@@ -18,7 +18,7 @@ func FuzzUnifiedDiff(f *testing.F) {
 	f.Add("x\nx\nx\nx\nx\nx\nx\nx\nx\nx\n", "x\nx\nx\nx\nx\nx\nx\nx\ny\nx\n")
 	f.Add("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", "one\ntwo\nthree\nfour\nFIVE\nsix\nseven\neight\nnine\nten\n")
 	f.Fuzz(func(t *testing.T, a, b string) {
-		lines := unifiedDiff(a, b, 3)
+		lines := diffLines(a, b, 3)
 		if (len(lines) == 0) != (a == b) {
 			t.Fatalf("unifiedDiff(%q, %q) = %q; the diff must be empty exactly when both sides are equal", a, b, lines)
 		}
