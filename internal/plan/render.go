@@ -32,10 +32,11 @@ func line(w io.Writer, format string, args ...any) {
 	fmt.Fprintf(w, "    %s\n", visible(fmt.Sprintf(format, args...)))
 }
 
-// visible replaces control characters with their escaped form. The values
+// visible replaces control and format characters with their escaped form. The values
 // shown come from the tailnet and from files under review. Sent to a terminal
 // as they are, escape sequences in them could hide or rewrite lines of the
-// plan that someone is about to approve.
+// plan that someone is about to approve, and bidirectional or zero-width
+// characters could make a line read differently from what it contains.
 func visible(s string) string {
 	if !strings.ContainsFunc(s, isControl) {
 		return s
@@ -51,7 +52,9 @@ func visible(s string) string {
 	return b.String()
 }
 
-func isControl(r rune) bool { return unicode.IsControl(r) && r != '\t' }
+func isControl(r rune) bool {
+	return (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) && r != '\t'
+}
 
 func (o PolicyUpdate) render(w io.Writer) {
 	header(w, "~", o)
