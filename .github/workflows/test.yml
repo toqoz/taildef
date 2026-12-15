@@ -10,12 +10,18 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # The version go.mod requires, and the current stable release.
+        go: ["1.26.x", stable]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go }}
       - run: go vet ./...
       # The smoke test needs a real tailnet and does not run here, but it
       # shares a package with the other tests and must keep compiling.
