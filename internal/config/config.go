@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tailscale/hujson"
@@ -90,10 +91,15 @@ func Parse(data []byte) (*Config, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		// The parser reports a tab as a character that cannot start a
-		// token, which does not say what to fix.
-		for i, l := range strings.Split(string(data), "\n") {
-			if indent := l[:len(l)-len(strings.TrimLeft(l, " \t"))]; strings.Contains(indent, "\t") {
-				return nil, fmt.Errorf("line %d: indent with spaces, not with tabs", i+1)
+		// token, which does not say what to fix. Only the line the parser
+		// stopped at is looked at: a tab elsewhere is not this error.
+		if m := yamlErrorLine.FindStringSubmatch(err.Error()); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if lines := strings.Split(string(data), "\n"); n >= 1 && n <= len(lines) {
+				l := lines[n-1]
+				if indent := l[:len(l)-len(strings.TrimLeft(l, " \t"))]; strings.Contains(indent, "\t") && strings.TrimSpace(l) != "" {
+					return nil, fmt.Errorf("line %d: indent with spaces, not with tabs", n)
+				}
 			}
 		}
 		return nil, err
@@ -268,6 +274,9 @@ func checkShape(n *yaml.Node, t reflect.Type, path string) error {
 		case !decimal.MatchString(n.Value):
 			return wrong("%s is not a whole number in decimal", n.Value)
 		}
+		if _, err := strconv.Atoi(n.Value); err != nil {
+			return wrong("%s is too large", n.Value)
+		}
 	case reflect.Bool:
 		switch {
 		case n.Kind != yaml.ScalarNode:
@@ -306,6 +315,8 @@ func sectionOf(key string) string {
 	}
 	return found
 }
+
+var yamlErrorLine = regexp.MustCompile(`^yaml: line (\d+):`)
 
 var decimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 
@@ -347,6 +358,9 @@ func (c *Config) validate() error {
 	if s := c.Settings; s != nil && s.DevicesKeyDurationDays != nil && *s.DevicesKeyDurationDays < 1 {
 		fail("settings.devicesKeyDurationDays: must be at least 1")
 	}
+	if s := c.Settings; s != nil && s.AdminConsoleSessionTimeoutMinutes != nil && *s.AdminConsoleSessionTimeoutMinutes < 1 {
+		fail("settings.adminConsoleSessionTimeoutMinutes: must be at least 1")
+	}
 	if d := c.DNS; d != nil {
 		checkList := func(name string, list *[]string) {
 			if list == nil {
@@ -368,6 +382,11 @@ func (c *Config) validate() error {
 				}
 				if len(servers) == 0 {
 					fail("dns.splitDNS[%q]: must list at least one nameserver; to delete the domain, remove it and list splitDNS under prune", domain)
+				}
+				for i, server := range servers {
+					if server == "" {
+						fail("dns.splitDNS[%q][%d]: must not be empty", domain, i)
+					}
 				}
 			}
 		}
