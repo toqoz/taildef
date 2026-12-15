@@ -329,7 +329,13 @@ func (a app) runApply(ctx context.Context, args []string) error {
 		a.report("\nStill different after apply:\n" + after.Render())
 		return errors.New("the tailnet does not match the configuration after apply")
 	}
-	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches everything the file manages.\n", p.Changes()))
+	// The notes of the state after the apply, such as a contact that now
+	// waits for verification, belong to its result.
+	var notes strings.Builder
+	for _, note := range after.Notes() {
+		fmt.Fprintf(&notes, "note: %s\n", note)
+	}
+	a.report(fmt.Sprintf("\n%sApplied %d change(s). The tailnet matches everything the file manages.\n", notes.String(), p.Changes()))
 	return nil
 }
 

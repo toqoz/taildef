@@ -18,7 +18,7 @@ func (p Plan) Render() string {
 		op.render(&b)
 	}
 	for _, note := range p.notes {
-		fmt.Fprintf(&b, "note: %s\n", visible(note))
+		fmt.Fprintf(&b, "note: %s\n", note)
 	}
 	if p.Empty() {
 		if len(p.notes) > 0 {

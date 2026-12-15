@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2/clientcredentials"
 	tsclient "tailscale.com/client/tailscale/v2"
 
+	"github.com/tailscale/hujson"
 	"github.com/toqoz/taildef/internal/tailnet"
 )
 
@@ -119,6 +120,15 @@ func (c *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
 	raw, err := c.ts.PolicyFile().Raw(ctx)
 	if err != nil {
 		return tailnet.Policy{}, err
+	}
+	// A current state that cannot be read is no basis for a plan. With an
+	// empty or cut-off policy file, a plan would show the new file as an
+	// addition and an apply would replace a policy nobody saw.
+	if _, err := hujson.Parse([]byte(raw.HuJSON)); err != nil {
+		return tailnet.Policy{}, fmt.Errorf("the API returned a policy file that cannot be read: %w", err)
+	}
+	if raw.ETag == "" {
+		return tailnet.Policy{}, errors.New("the API returned the policy file without an ETag")
 	}
 	return tailnet.Policy{HuJSON: raw.HuJSON, ETag: raw.ETag}, nil
 }
@@ -350,17 +360,25 @@ func (c *Client) UpdateSplitDNS(ctx context.Context, patch map[string][]string) 
 }
 
 // Contacts returns the contact addresses. A contact without an address is
-// nil.
-func (c *Client) Contacts(ctx context.Context) (tailnet.Contacts, error) {
-	contacts, err := c.ts.Contacts().Get(ctx)
+// nil. pending lists the contacts whose address still waits for verification.
+func (c *Client) Contacts(ctx context.Context) (contacts tailnet.Contacts, pending []tailnet.PendingContact, err error) {
+	got, err := c.ts.Contacts().Get(ctx)
 	if err != nil {
-		return tailnet.Contacts{}, err
+		return tailnet.Contacts{}, nil, err
+	}
+	for _, k := range []struct {
+		kind    string
+		contact tsclient.Contact
+	}{{"account", got.Account}, {"support", got.Support}, {"security", got.Security}} {
+		if k.contact.NeedsVerification {
+			pending = append(pending, tailnet.PendingContact{Kind: k.kind, Email: k.contact.Email, Fallback: k.contact.FallbackEmail})
+		}
 	}
 	return tailnet.Contacts{
-		Account:  nonEmpty(contacts.Account.Email),
-		Support:  nonEmpty(contacts.Support.Email),
-		Security: nonEmpty(contacts.Security.Email),
-	}, nil
+		Account:  nonEmpty(got.Account.Email),
+		Support:  nonEmpty(got.Support.Email),
+		Security: nonEmpty(got.Security.Email),
+	}, pending, nil
 }
 
 // nonEmpty reports a contact without an address as not set.

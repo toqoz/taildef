@@ -38,11 +38,11 @@ func Read(ctx context.Context, api *tsapi.Client, cfg *config.Config) (State, er
 		s.DNS = &v
 	}
 	if cfg.Contacts != nil {
-		v, err := api.Contacts(ctx)
+		v, pending, err := api.Contacts(ctx)
 		if err != nil {
 			return State{}, fmt.Errorf("read contacts: %w", err)
 		}
-		s.Contacts = &v
+		s.Contacts, s.PendingContacts = &v, pending
 	}
 	if cfg.Services != nil {
 		v, err := api.Services(ctx)
@@ -83,7 +83,8 @@ func (p Plan) Execute(ctx context.Context, api *tsapi.Client) []Result {
 		results[i] = Result{Target: op.target()}
 	}
 	for i, op := range p.ops {
-		if err := op.apply(ctx, api); err != nil {
+		// Each operation sees the ones that this run applied before it.
+		if err := op.apply(ctx, api, p.ops[:i]); err != nil {
 			results[i].Status, results[i].Err = Failed, err
 			break
 		}
@@ -92,44 +93,59 @@ func (p Plan) Execute(ctx context.Context, api *tsapi.Client) []Result {
 	return results
 }
 
-func (o policyUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o policyUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.SetPolicy(ctx, o.New, o.ETag)
 }
 
-func (o settingsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o settingsUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.UpdateSettings(ctx, o.Patch)
 }
 
-func (o magicDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o magicDNSUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.SetMagicDNS(ctx, o.New)
 }
 
-func (o nameserversUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o nameserversUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.SetNameservers(ctx, o.New)
 }
 
-func (o searchPathsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o searchPathsUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.SetSearchPaths(ctx, o.New)
 }
 
-func (o splitDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o splitDNSUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.UpdateSplitDNS(ctx, o.Patch)
 }
 
-func (o contactUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o contactUpdate) apply(ctx context.Context, api *tsapi.Client, done []op) error {
 	return api.SetContact(ctx, o.Kind, o.New)
 }
 
-func (o servicePut) apply(ctx context.Context, api *tsapi.Client) error {
-	if err := serviceUnchanged(ctx, api, o.New.Name, o.Old); err != nil {
+func (o servicePut) apply(ctx context.Context, api *tsapi.Client, done []op) error {
+	if _, err := serviceUnchanged(ctx, api, o.New.Name, o.Old); err != nil {
 		return err
 	}
 	return api.PutService(ctx, o.New)
 }
 
-func (o serviceDelete) apply(ctx context.Context, api *tsapi.Client) error {
-	if err := serviceUnchanged(ctx, api, o.Old.Name, &o.Old); err != nil {
+func (o serviceDelete) apply(ctx context.Context, api *tsapi.Client, done []op) error {
+	current, err := serviceUnchanged(ctx, api, o.Old.Name, &o.Old)
+	if err != nil {
 		return err
+	}
+	// A deletion is the one step that cannot be taken back. It waits until
+	// the services this run wrote are there as written: if the API accepted
+	// a new service without storing it, deleting the old one would leave
+	// neither.
+	for _, earlier := range done {
+		put, ok := earlier.(servicePut)
+		if !ok {
+			continue
+		}
+		i := slices.IndexFunc(current, func(s tailnet.Service) bool { return s.Name == put.New.Name })
+		if i < 0 || current[i].Comment != put.New.Comment || !tailnet.SameSet(current[i].Ports, put.New.Ports) || !tailnet.SameSet(current[i].Tags, put.New.Tags) {
+			return fmt.Errorf("services[%q], which this apply wrote before, is not in effect; nothing was deleted", put.New.Name)
+		}
 	}
 	return api.DeleteService(ctx, o.Old.Name)
 }
@@ -140,10 +156,10 @@ func (o serviceDelete) apply(ctx context.Context, api *tsapi.Client) error {
 // in the meantime, in keys the file does not even manage. The API has no
 // conditional write for services. Reading again just before the write does
 // not close that gap, but it shrinks it from the whole apply to one request.
-func serviceUnchanged(ctx context.Context, api *tsapi.Client, name string, old *tailnet.Service) error {
+func serviceUnchanged(ctx context.Context, api *tsapi.Client, name string, old *tailnet.Service) ([]tailnet.Service, error) {
 	list, err := api.Services(ctx)
 	if err != nil {
-		return fmt.Errorf("read services before the write: %w", err)
+		return nil, fmt.Errorf("read services before the write: %w", err)
 	}
 	var current *tailnet.Service
 	if i := slices.IndexFunc(list, func(s tailnet.Service) bool { return s.Name == name }); i >= 0 {
@@ -151,17 +167,17 @@ func serviceUnchanged(ctx context.Context, api *tsapi.Client, name string, old *
 	}
 	switch {
 	case current == nil && old == nil:
-		return nil
+		return list, nil
 	case current == nil:
-		return errors.New("the service was deleted since the plan was computed; it was not written")
+		return nil, errors.New("the service was deleted since the plan was computed; it was not written")
 	case old == nil:
-		return errors.New("the service was created since the plan was computed; it was not written")
+		return nil, errors.New("the service was created since the plan was computed; it was not written")
 	}
 	// The fields are named, because one that keeps changing on its own
 	// would stop every write of the service. That is a field this version
 	// of taildef does not know how to treat, and the name says which.
 	if changed := current.Differences(*old); len(changed) > 0 {
-		return fmt.Errorf("the service changed since the plan was computed, in %s; it was not written", strings.Join(changed, ", "))
+		return nil, fmt.Errorf("the service changed since the plan was computed, in %s; it was not written", strings.Join(changed, ", "))
 	}
-	return nil
+	return list, nil
 }

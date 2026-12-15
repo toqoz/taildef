@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/toqoz/taildef/internal/faketailscale"
@@ -151,5 +152,25 @@ func TestImportRollsBackOnlyItsOwnFile(t *testing.T) {
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != other {
 		t.Errorf("other file = %q, %v", b, err)
+	}
+}
+
+// A contact that matches the file is not yet the address in use while it
+// waits for verification, and both plan and apply say so.
+func TestUnverifiedContactIsNoted(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "support: support@example.com", "support: help@example.com")
+	out := e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
+	const note = "note: contacts.support is help@example.com, which is not verified yet; until someone confirms the verification email, Tailscale uses support@example.com"
+	wantContains(t, out, note, "Applied 1 change(s).")
+	wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), note, "No changes.")
+
+	// A contact that the file does not manage is none of its business.
+	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\ncontacts:\n  account: ops@example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.wantExit(exitOK, "", "plan", "-f", e.config()); strings.Contains(out, "not verified") {
+		t.Errorf("a contact outside the file is noted:\n%s", out)
 	}
 }

@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tailscale/hujson"
-
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
@@ -127,11 +125,6 @@ func readAll(ctx context.Context, api *tsapi.Client, name string, want func(stri
 		if err != nil {
 			return config.Config{}, nil, nil, fmt.Errorf("read policy: %w", err)
 		}
-		// Checked like the loader would, so that the import never writes
-		// a policy file the next command rejects.
-		if _, err := hujson.Parse([]byte(v.HuJSON)); err != nil {
-			return config.Config{}, nil, nil, fmt.Errorf("read policy: the API returned an invalid policy file: %w", err)
-		}
 		policy = &v
 		rel := "policy.hujson"
 		cfg.Policy = &rel
@@ -154,7 +147,7 @@ func readAll(ctx context.Context, api *tsapi.Client, name string, want func(stri
 		cfg.DNS = &v
 	}
 	if want("contacts") {
-		v, err := api.Contacts(ctx)
+		v, _, err := api.Contacts(ctx)
 		if err != nil {
 			return config.Config{}, nil, nil, fmt.Errorf("read contacts: %w", err)
 		}

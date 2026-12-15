@@ -345,7 +345,7 @@ func TestImportRejectsAnUnreadablePolicy(t *testing.T) {
 	e := newEnv(t)
 	e.server.Policy = ""
 	out := e.wantExit(exitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
-	wantContains(t, out, "invalid policy file")
+	wantContains(t, out, "a policy file that cannot be read")
 	if entries, _ := os.ReadDir(e.dir); len(entries) != 0 {
 		t.Errorf("the failed import left %d file(s) behind", len(entries))
 	}

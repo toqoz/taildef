@@ -70,6 +70,15 @@ type Contacts struct {
 	Security *string `yaml:"security,omitempty"`
 }
 
+// PendingContact is a contact whose address has not been verified. Until
+// someone confirms the verification email, Tailscale uses the fallback
+// address for that contact, if there is one.
+type PendingContact struct {
+	Kind     string // account, support or security
+	Email    string
+	Fallback string
+}
+
 // ServiceSpec is the declared part of a Tailscale Service. A nil field is
 // unmanaged.
 type ServiceSpec struct {

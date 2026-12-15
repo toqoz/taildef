@@ -3,6 +3,7 @@
 package plan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,9 @@ type State struct {
 	Settings *tailnet.Settings
 	DNS      *tailnet.DNS
 	Contacts *tailnet.Contacts
-	Services *[]tailnet.Service
+	// PendingContacts are the contacts whose address is not verified yet.
+	PendingContacts []tailnet.PendingContact
+	Services        *[]tailnet.Service
 }
 
 // Plan is the ordered list of operations that bring a tailnet to its
@@ -64,6 +67,9 @@ func sameOp(a, b op) bool {
 	}
 	return reflect.DeepEqual(a, b)
 }
+
+// Notes returns what the plan says beside its changes.
+func (p Plan) Notes() []string { return p.notes }
 
 // Empty reports whether the tailnet already matches everything the
 // configuration manages.
@@ -104,8 +110,9 @@ type op interface {
 	// render writes the operation with the values it changes. Writing to
 	// a builder cannot fail.
 	render(w *strings.Builder)
-	// apply sends the operation to the API.
-	apply(ctx context.Context, api *tsapi.Client) error
+	// apply sends the operation to the API. done holds the operations
+	// that this run applied before it.
+	apply(ctx context.Context, api *tsapi.Client, done []op) error
 }
 
 type (
@@ -172,7 +179,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.Policy == nil {
 			return Plan{}, fmt.Errorf("policy: current state was not read")
 		}
-		if formatPolicy(cfg.PolicyHuJSON) != formatPolicy(state.Policy.HuJSON) {
+		if policyKey(cfg.PolicyHuJSON) != policyKey(state.Policy.HuJSON) {
 			p.ops = append(p.ops, policyUpdate{Old: state.Policy.HuJSON, New: cfg.PolicyHuJSON, ETag: state.Policy.ETag})
 		}
 	}
@@ -223,7 +230,9 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		p.ops = append(p.ops, diffServices(*cfg.Services, *state.Services, cfg.Prunes(config.PruneServices))...)
 	}
 
-	p.notes = notes(cfg, state, p.ops)
+	for _, note := range notes(cfg, state, p.ops) {
+		p.notes = append(p.notes, visible(note))
+	}
 	return p, nil
 }
 
@@ -260,6 +269,19 @@ func notes(cfg *config.Config, state State, ops []op) []string {
 		}
 		kept(n, "service", "services", config.PruneServices)
 	}
+	// A contact can match the file and still not be the address in use.
+	if cfg.Contacts != nil {
+		managed := map[string]*string{"account": cfg.Contacts.Account, "support": cfg.Contacts.Support, "security": cfg.Contacts.Security}
+		for _, c := range state.PendingContacts {
+			switch {
+			case managed[c.Kind] == nil:
+			case c.Fallback != "":
+				out = append(out, fmt.Sprintf("contacts.%s is %s, which is not verified yet; until someone confirms the verification email, Tailscale uses %s", c.Kind, c.Email, c.Fallback))
+			default:
+				out = append(out, fmt.Sprintf("contacts.%s is %s, which is not verified yet; someone has to confirm the verification email", c.Kind, c.Email))
+			}
+		}
+	}
 	if slices.ContainsFunc(ops, func(o op) bool {
 		switch o := o.(type) {
 		case serviceDelete:
@@ -293,6 +315,76 @@ func formatPolicy(s string) string {
 	}
 	v.Format()
 	return string(v.Pack())
+}
+
+// policyKey returns a text that is equal for two policy files exactly when
+// they differ in nothing but whitespace and trailing commas. Comments are part
+// of it. formatPolicy cannot serve for this: the standard format keeps the
+// line breaks and the trailing commas that the author chose.
+func policyKey(src string) string {
+	v, err := hujson.Parse([]byte(src))
+	if err != nil {
+		return src
+	}
+	stripLayout(&v)
+	return string(v.Pack())
+}
+
+// stripLayout removes whitespace around the value and everything in it, and
+// moves the comments at the end of an object or an array to one place, so
+// that a trailing comma leaves no trace.
+func stripLayout(v *hujson.Value) {
+	v.BeforeExtra, v.AfterExtra = comments(v.BeforeExtra), comments(v.AfterExtra)
+	var last *hujson.Value
+	var end *hujson.Extra
+	switch c := v.Value.(type) {
+	case *hujson.Object:
+		for i := range c.Members {
+			stripLayout(&c.Members[i].Name)
+			stripLayout(&c.Members[i].Value)
+			last = &c.Members[i].Value
+		}
+		end = &c.AfterExtra
+	case *hujson.Array:
+		for i := range c.Elements {
+			stripLayout(&c.Elements[i])
+			last = &c.Elements[i]
+		}
+		end = &c.AfterExtra
+	default:
+		return
+	}
+	*end = comments(*end)
+	if last != nil {
+		// The library writes a trailing comma when the last value has
+		// something after it, even if that is empty.
+		*end = append(slices.Clone(last.AfterExtra), *end...)
+		last.AfterExtra = nil
+	}
+}
+
+// comments returns the comments in b without the whitespace around them. A
+// line comment keeps its line break, which ends it.
+func comments(b hujson.Extra) hujson.Extra {
+	var out hujson.Extra
+	for len(b) > 0 {
+		switch {
+		case bytes.HasPrefix(b, []byte("//")):
+			n := bytes.IndexByte(b, '\n')
+			if n < 0 {
+				n = len(b)
+			}
+			out = append(append(out, b[:n]...), '\n')
+			b = b[n:]
+		case bytes.HasPrefix(b, []byte("/*")):
+			n := bytes.Index(b, []byte("*/")) + len("*/")
+			out = append(out, b[:n]...)
+			b = b[n:]
+		default:
+			b = b[1:]
+		}
+	}
+	return out
 }
 
 func diffSettings(want, have tailnet.Settings) (settingsUpdate, error) {

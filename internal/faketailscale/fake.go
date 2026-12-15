@@ -44,7 +44,10 @@ type Server struct {
 	SearchPaths []string
 	SplitDNS    map[string][]string
 	Contacts    map[string]string
-	Services    map[string]Service
+	// FallbackContacts holds, by kind, the address that stays in use while
+	// the address in Contacts waits for verification.
+	FallbackContacts map[string]string
+	Services         map[string]Service
 	// ServiceExtra holds, by service name, fields that the API returns
 	// with a service although Service does not list them.
 	ServiceExtra map[string]map[string]any
@@ -322,7 +325,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out := map[string]any{}
 		for kind, email := range s.Contacts {
 			if email != "" {
-				out[kind] = map[string]any{"email": email, "needsVerification": false}
+				contact := map[string]any{"email": email, "needsVerification": false}
+				if fallback, pending := s.FallbackContacts[kind]; pending {
+					contact["needsVerification"], contact["fallbackEmail"] = true, fallback
+				}
+				out[kind] = contact
 			}
 		}
 		reply(w, out)
@@ -337,6 +344,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.Contacts[kind]; !ok {
 			fail(w, http.StatusNotFound, "unknown contact type")
 			return
+		}
+		// Like the real API, a new address waits for verification, and
+		// the previous one stays in use until then.
+		if old := s.Contacts[kind]; old != req.Email {
+			if s.FallbackContacts == nil {
+				s.FallbackContacts = map[string]string{}
+			}
+			s.FallbackContacts[kind] = old
 		}
 		s.Contacts[kind] = req.Email
 
