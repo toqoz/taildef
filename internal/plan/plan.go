@@ -37,10 +37,29 @@ type Plan struct {
 
 // Equal reports whether both plans make the same changes to the same state.
 // Apply uses it to notice that the tailnet moved while the plan was shown.
-// The state that a plan is built from is normalized when it is read, so equal
-// values mean the same tailnet.
 func (p Plan) Equal(other Plan) bool {
-	return reflect.DeepEqual(p.ops, other.ops)
+	return slices.EqualFunc(p.ops, other.ops, sameOp)
+}
+
+// sameOp compares two operations. Services are compared by what makes two
+// services the same, so that the answer does not depend on the form in which
+// each was read. The other operations hold plain values.
+func sameOp(a, b op) bool {
+	sameService := func(a, b *tailnet.Service) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return len(a.Differences(*b)) == 0
+	}
+	switch a := a.(type) {
+	case servicePut:
+		b, ok := b.(servicePut)
+		return ok && sameService(a.Old, b.Old) && sameService(&a.New, &b.New)
+	case serviceDelete:
+		b, ok := b.(serviceDelete)
+		return ok && sameService(&a.Old, &b.Old)
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 // Empty reports whether the tailnet already matches the configuration.
@@ -328,10 +347,10 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, p
 		next.Name = name
 		changed := !exists
 		// Ports and tags are sets: the API does not preserve their order.
-		if spec.Ports != nil && !sameSet(*spec.Ports, cur.Ports) {
+		if spec.Ports != nil && !tailnet.SameSet(*spec.Ports, cur.Ports) {
 			next.Ports, changed = *spec.Ports, true
 		}
-		if spec.Tags != nil && !sameSet(*spec.Tags, cur.Tags) {
+		if spec.Tags != nil && !tailnet.SameSet(*spec.Tags, cur.Tags) {
 			next.Tags, changed = *spec.Tags, true
 		}
 		if spec.Comment != nil && *spec.Comment != cur.Comment {
@@ -356,13 +375,6 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, p
 		}
 	}
 	return ops
-}
-
-func sameSet(a, b []string) bool {
-	a, b = slices.Clone(a), slices.Clone(b)
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }
 
 func deref[T any](p *T) T {

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/toqoz/taildef/internal/tailnet"
 )
 
 // Render returns a human-readable description of the plan.
@@ -126,10 +128,10 @@ func (o servicePut) render(w *strings.Builder) {
 		return
 	}
 	header(w, "~", o)
-	if !sameSet(o.Old.Ports, o.New.Ports) {
+	if !tailnet.SameSet(o.Old.Ports, o.New.Ports) {
 		line(w, "ports: %s -> %s", list(o.Old.Ports), list(o.New.Ports))
 	}
-	if !sameSet(o.Old.Tags, o.New.Tags) {
+	if !tailnet.SameSet(o.Old.Tags, o.New.Tags) {
 		line(w, "tags: %s -> %s", list(o.Old.Tags), list(o.New.Tags))
 	}
 	if o.Old.Comment != o.New.Comment {

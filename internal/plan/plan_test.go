@@ -160,6 +160,23 @@ func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+func TestPlanEqualDoesNotDependOnHowAServiceWasRead(t *testing.T) {
+	read := func(ports []string, tags []string) Plan {
+		old := tailnet.Service{Name: "svc:web", Ports: ports, Tags: tags}
+		next := old
+		next.Comment = "front door"
+		return Plan{ops: []op{servicePut{Old: &old, New: next}, serviceDelete{Old: tailnet.Service{Name: "svc:old", Tags: tags}}}}
+	}
+	a := read([]string{"tcp:443", "tcp:80"}, nil)
+	b := read([]string{"tcp:80", "tcp:443"}, []string{})
+	if !a.Equal(b) {
+		t.Errorf("plans for the same services differ")
+	}
+	if c := read([]string{"tcp:443"}, nil); a.Equal(c) {
+		t.Errorf("plans for different services are equal")
+	}
+}
+
 func TestPlanSaysWhenAPolicyDiffIsShownWhole(t *testing.T) {
 	small := Plan{ops: []op{policyUpdate{Old: "{\n\t\"a\": 1,\n}\n", New: "{\n\t\"a\": 2,\n}\n"}}}
 	if out := small.Render(); strings.Contains(out, "too large") {

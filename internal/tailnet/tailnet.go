@@ -3,9 +3,12 @@
 package tailnet
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // CheckName reports whether name can identify a tailnet in a request. The
@@ -86,6 +89,49 @@ type Service struct {
 	// values are the API's JSON in a canonical form, so that equal values
 	// are equal bytes. An update sends these fields back.
 	Other map[string]json.RawMessage
+}
+
+// Differences names the fields in which s and other differ, and returns none
+// when both describe the same service. It defines what "the same service"
+// means, without relying on how either value was read: ports and tags are
+// compared as sets, and a missing list equals an empty one.
+func (s Service) Differences(other Service) []string {
+	var fields []string
+	if s.Name != other.Name {
+		fields = append(fields, "name")
+	}
+	if s.Comment != other.Comment {
+		fields = append(fields, "comment")
+	}
+	if !SameSet(s.Ports, other.Ports) {
+		fields = append(fields, "ports")
+	}
+	if !SameSet(s.Tags, other.Tags) {
+		fields = append(fields, "tags")
+	}
+	keys := slices.Sorted(maps.Keys(s.Other))
+	for _, key := range slices.Sorted(maps.Keys(other.Other)) {
+		if _, ok := s.Other[key]; !ok {
+			keys = append(keys, key)
+		}
+	}
+	for _, key := range keys {
+		a, inA := s.Other[key]
+		b, inB := other.Other[key]
+		if inA != inB || !bytes.Equal(a, b) {
+			fields = append(fields, key)
+		}
+	}
+	return fields
+}
+
+// SameSet reports whether a and b hold the same entries, whatever their
+// order and however often an entry is listed.
+func SameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }
 
 // Policy is the policy file exactly as stored, with the ETag of that version.
