@@ -22,7 +22,7 @@ import (
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
-// TestSmoke runs the built binary against a real tailnet. It changes the
+// TestSmoke runs taildef as a process of its own against a real tailnet. It changes the
 // policy file, settings, DNS and services of that tailnet and restores them
 // at the end, so point it only at a tailnet that exists for testing.
 //
@@ -39,13 +39,9 @@ func TestSmoke(t *testing.T) {
 	}
 	const service, tag = "svc:taildef-smoke", "tag:taildef-smoke"
 
-	bin := filepath.Join(t.TempDir(), "taildef")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
 	run := func(t *testing.T, args ...string) (int, string) {
 		t.Helper()
-		out, err := exec.Command(bin, args...).CombinedOutput()
+		out, err := taildef(t, args...).CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); ok {
 			return exit.ExitCode(), string(out)
 		} else if err != nil {
@@ -276,7 +272,7 @@ func TestSmoke(t *testing.T) {
 		}
 		// Answering "yes" applies the plan.
 		edit(t, config, searchPaths("taildef-smoke-prompt.example.com"))
-		prompt := exec.Command(bin, "apply", "-f", config)
+		prompt := taildef(t, "apply", "-f", config)
 		prompt.Stdin = strings.NewReader("yes\n")
 		if out, err := prompt.CombinedOutput(); err != nil {
 			t.Fatalf("apply with a prompt: %v\n%s", err, out)
@@ -287,7 +283,7 @@ func TestSmoke(t *testing.T) {
 		edit(t, config, searchPaths("taildef-smoke-prompt-2.example.com"))
 		elsewhere := filepath.Join(work, "elsewhere.yaml")
 		write(t, elsewhere, searchPaths("taildef-smoke-elsewhere.example.com")(read(t, config)))
-		apply := exec.Command(bin, "apply", "-f", config)
+		apply := taildef(t, "apply", "-f", config)
 		stdin, err := apply.StdinPipe()
 		if err != nil {
 			t.Fatal(err)

@@ -15,33 +15,53 @@ import (
 	"github.com/toqoz/taildef/internal/faketailscale"
 )
 
-// These tests run the real binary, because what they check is wired up in
-// main: how the process reacts to signals.
+// These tests run taildef as a process of its own, because what they check
+// is wired up in main: how the process reacts to signals.
 
-// start builds the binary, imports a fake tailnet, changes one setting, and
-// starts "taildef apply" up to the confirmation prompt.
+// runMainEnv makes the test binary run main instead of the tests.
+const runMainEnv = "TAILDEF_TEST_RUN_MAIN"
+
+// TestMain lets the test binary stand in for taildef, so that the process
+// tests need no separate build.
+func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) != "" {
+		main() // exits the process
+	}
+	os.Exit(m.Run())
+}
+
+// taildef returns a command that runs taildef with args in a new process.
+func taildef(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, args...)
+	cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	return cmd
+}
+
+// start imports a fake tailnet, changes one setting, and starts "taildef
+// apply" up to the confirmation prompt.
 func start(t *testing.T) (server *faketailscale.Server, apply *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser, stderr *bytes.Buffer) {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "taildef")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
 	server = faketailscale.New()
 	url := server.Start()
 	t.Cleanup(server.Close)
 	// Credentials of the developer's own environment are overridden with
 	// empty values, so that only the fake's API key is in effect.
-	env := append(os.Environ(),
-		"TAILSCALE_BASE_URL="+url,
-		"TAILSCALE_API_KEY="+server.APIKey,
+	env := []string{
+		"TAILSCALE_BASE_URL=" + url,
+		"TAILSCALE_API_KEY=" + server.APIKey,
 		"TAILSCALE_OAUTH_CLIENT_ID=",
 		"TAILSCALE_OAUTH_CLIENT_SECRET=",
 		"TAILSCALE_ID_TOKEN=",
-	)
+	}
 
 	dir := t.TempDir()
-	imp := exec.Command(bin, "import", "--tailnet", server.Tailnet, "--out", dir)
-	imp.Env = env
+	imp := taildef(t, "import", "--tailnet", server.Tailnet, "--out", dir)
+	imp.Env = append(imp.Env, env...)
 	if out, err := imp.CombinedOutput(); err != nil {
 		t.Fatalf("import: %v\n%s", err, out)
 	}
@@ -54,8 +74,8 @@ func start(t *testing.T) (server *faketailscale.Server, apply *exec.Cmd, stdin i
 		t.Fatal(err)
 	}
 
-	apply = exec.Command(bin, "apply", "-f", config)
-	apply.Env = env
+	apply = taildef(t, "apply", "-f", config)
+	apply.Env = append(apply.Env, env...)
 	stderr = &bytes.Buffer{}
 	apply.Stderr = stderr
 	if stdin, err = apply.StdinPipe(); err != nil {

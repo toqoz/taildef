@@ -299,7 +299,7 @@ go test ./...
 
 The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. `go test ./...` contacts no real tailnet.
 
-The smoke test runs the built binary against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing and that nothing else changes during the run. The test prunes services and split DNS domains, so it also deletes one that another person or tool adds while it runs. The test stops before it changes anything if the tailnet already has a service named `svc:taildef-smoke`.
+The smoke test runs taildef as a separate process against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing and that nothing else changes during the run. The test prunes services and split DNS domains, so it also deletes one that another person or tool adds while it runs. The test stops before it changes anything if the tailnet already has a service named `svc:taildef-smoke`.
 
 ```sh
 TAILDEF_SMOKE_TAILNET=example.ts.net TAILSCALE_API_KEY=tskey-api-... \
