@@ -1,0 +1,30 @@
+name: fuzz
+
+# A push runs each fuzz test on its saved inputs only. This run generates new
+# inputs, which takes time that a push should not wait for.
+on:
+  schedule:
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: ./internal/config, test: FuzzParse }
+          - { package: ./internal/plan, test: FuzzUnifiedDiff }
+          - { package: ./internal/plan, test: FuzzVisible }
+          - { package: ./internal/plan, test: FuzzPolicyKey }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      # A failure prints the input and the command that runs it again.
+      - run: go test -run '^$' -fuzz '^${{ matrix.test }}$' -fuzztime 2m ${{ matrix.package }}
