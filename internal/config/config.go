@@ -113,6 +113,10 @@ func Parse(data []byte) (*Config, error) {
 	// A section without keys manages nothing. It is dropped, so that it is
 	// not read either: reading it would need a scope the file has no use
 	// for.
+	if len(cfg.Prune) == 0 {
+		// An empty list prunes nothing, like no list.
+		cfg.Prune = nil
+	}
 	if cfg.Settings != nil && *cfg.Settings == (tailnet.Settings{}) {
 		cfg.Settings = nil
 	}
