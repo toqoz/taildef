@@ -28,6 +28,19 @@ jobs:
       - run: go vet -tags smoke ./cmd/taildef
       - run: go test -race -count=1 ./...
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@latest -tags smoke ./cmd/taildef
+      # Reports known vulnerabilities in the dependencies and in the Go
+      # release that built the code.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   nix:
     runs-on: ubuntu-latest
     steps:
