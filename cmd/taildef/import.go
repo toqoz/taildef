@@ -51,7 +51,7 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 		}
 	}
 
-	api, err := a.client(*name)
+	api, err := tsapi.New(*name, a.opts)
 	if err != nil {
 		return exitError, err
 	}

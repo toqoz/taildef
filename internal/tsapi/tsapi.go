@@ -19,10 +19,9 @@ import (
 	"github.com/toqoz/taildef/internal/tailnet"
 )
 
-// Options selects the tailnet and the credentials. Exactly one of APIKey,
+// Options selects the API server and the credentials. Exactly one of APIKey,
 // OAuthClientSecret and IDToken must be set.
 type Options struct {
-	Tailnet string
 	// BaseURL overrides the API server. Empty means the public API.
 	BaseURL string
 
@@ -35,11 +34,11 @@ type Options struct {
 	IDToken string
 }
 
-// New returns a client bound to one tailnet. The tailnet is always sent
+// New returns a client bound to the named tailnet. The tailnet is always sent
 // by name, so credentials that belong to another tailnet are rejected by the
 // server.
-func New(opts Options) (*Client, error) {
-	if err := tailnet.CheckName(opts.Tailnet); err != nil {
+func New(name string, opts Options) (*Client, error) {
+	if err := tailnet.CheckName(name); err != nil {
 		return nil, fmt.Errorf("tailnet: %w", err)
 	}
 	// The base URL, the HTTP client and the credentials are set up here and
@@ -84,8 +83,8 @@ func New(opts Options) (*Client, error) {
 		// The returned client adds an access token to every request.
 		httpClient = auth.HTTPClient(httpClient, base.String())
 	}
-	return &Client{c: &tsclient.Client{
-		Tailnet:   opts.Tailnet,
+	return &Client{ts: &tsclient.Client{
+		Tailnet:   name,
 		UserAgent: "taildef",
 		BaseURL:   base,
 		HTTP:      httpClient,
@@ -97,12 +96,14 @@ var defaultBaseURL = &url.URL{Scheme: "https", Host: "api.tailscale.com"}
 
 // Client is the API of one tailnet.
 type Client struct {
-	c *tsclient.Client
+	// ts is the client library's client. It also holds the base URL, the
+	// HTTP client and the API key that do() uses.
+	ts *tsclient.Client
 }
 
 // Policy returns the policy file as stored, with the ETag of that version.
-func (a *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
-	raw, err := a.c.PolicyFile().Raw(ctx)
+func (c *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
+	raw, err := c.ts.PolicyFile().Raw(ctx)
 	if err != nil {
 		return tailnet.Policy{}, err
 	}
@@ -111,20 +112,20 @@ func (a *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
 
 // ValidatePolicy asks the API to check a policy file and run its tests. It
 // stores nothing.
-func (a *Client) ValidatePolicy(ctx context.Context, hujson string) error {
-	return a.c.PolicyFile().Validate(ctx, hujson)
+func (c *Client) ValidatePolicy(ctx context.Context, hujson string) error {
+	return c.ts.PolicyFile().Validate(ctx, hujson)
 }
 
 // SetPolicy stores a policy file, but only while the stored version still has
 // the given ETag. If the policy file changed in between, it returns
 // tailnet.ErrPolicyConflict and stores nothing.
-func (a *Client) SetPolicy(ctx context.Context, hujson, etag string) error {
+func (c *Client) SetPolicy(ctx context.Context, hujson, etag string) error {
 	// Without an ETag the write would be unconditional and could overwrite
 	// a concurrent change.
 	if etag == "" {
 		return errors.New("refusing to write the policy file without an ETag")
 	}
-	err := a.c.PolicyFile().Set(ctx, hujson, etag)
+	err := c.ts.PolicyFile().Set(ctx, hujson, etag)
 	var apiErr tsclient.APIError
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusPreconditionFailed {
 		return tailnet.ErrPolicyConflict
@@ -140,9 +141,9 @@ const settingsPath = "settings"
 
 // Settings returns the tailnet settings. A setting that the response lacks
 // stays nil.
-func (a *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
+func (c *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
 	var s tailnet.Settings
-	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &s); err != nil {
+	if err := c.do(ctx, http.MethodGet, settingsPath, nil, &s); err != nil {
 		return tailnet.Settings{}, err
 	}
 	// The API returns only the settings the credentials may read, and it
@@ -159,13 +160,13 @@ func (a *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
 
 // UpdateSettings changes the settings that are set in patch and leaves the
 // others as they are.
-func (a *Client) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {
-	return a.do(ctx, http.MethodPatch, settingsPath, patch, nil)
+func (c *Client) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {
+	return c.do(ctx, http.MethodPatch, settingsPath, patch, nil)
 }
 
 // do sends one JSON request below the tailnet, with the credentials the
 // client library was configured with.
-func (a *Client) do(ctx context.Context, method, path string, in, out any) error {
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -174,20 +175,20 @@ func (a *Client) do(ctx context.Context, method, path string, in, out any) error
 		}
 		body = bytes.NewReader(data)
 	}
-	u := a.c.BaseURL.JoinPath("api", "v2", "tailnet", url.PathEscape(a.c.Tailnet), path)
+	u := c.ts.BaseURL.JoinPath("api", "v2", "tailnet", url.PathEscape(c.ts.Tailnet), path)
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", a.c.UserAgent)
+	req.Header.Set("User-Agent", c.ts.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if a.c.APIKey != "" {
-		req.SetBasicAuth(a.c.APIKey, "")
+	if c.ts.APIKey != "" {
+		req.SetBasicAuth(c.ts.APIKey, "")
 	}
-	res, err := a.c.HTTP.Do(req)
+	res, err := c.ts.HTTP.Do(req)
 	if err != nil {
 		return err
 	}
@@ -212,31 +213,31 @@ func (a *Client) do(ctx context.Context, method, path string, in, out any) error
 
 // ReadDNS reads the DNS keys that are set in want, and no others, so that
 // credentials need access only to those.
-func (a *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, error) {
+func (c *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, error) {
 	var d tailnet.DNS
 	if want.MagicDNS != nil {
-		v, err := a.magicDNS(ctx)
+		v, err := c.magicDNS(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.magicDNS: %w", err)
 		}
 		d.MagicDNS = &v
 	}
 	if want.Nameservers != nil {
-		v, err := a.nameservers(ctx)
+		v, err := c.nameservers(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.nameservers: %w", err)
 		}
 		d.Nameservers = &v
 	}
 	if want.SearchPaths != nil {
-		v, err := a.searchPaths(ctx)
+		v, err := c.searchPaths(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.searchPaths: %w", err)
 		}
 		d.SearchPaths = &v
 	}
 	if want.SplitDNS != nil {
-		v, err := a.splitDNS(ctx)
+		v, err := c.splitDNS(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.splitDNS: %w", err)
 		}
@@ -250,10 +251,10 @@ func (a *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, er
 // Importing that would record "no nameservers" for a tailnet that has some.
 
 // magicDNS reports whether MagicDNS is on.
-func (a *Client) magicDNS(ctx context.Context) (bool, error) {
+func (c *Client) magicDNS(ctx context.Context) (bool, error) {
 	// A pointer tells null from false.
 	var on *bool
-	if err := a.getField(ctx, "dns/preferences", "magicDNS", &on); err != nil {
+	if err := c.getField(ctx, "dns/preferences", "magicDNS", &on); err != nil {
 		return false, err
 	}
 	if on == nil {
@@ -263,18 +264,18 @@ func (a *Client) magicDNS(ctx context.Context) (bool, error) {
 }
 
 // nameservers returns the global nameservers, in order.
-func (a *Client) nameservers(ctx context.Context) ([]string, error) {
+func (c *Client) nameservers(ctx context.Context) ([]string, error) {
 	var list []string
-	if err := a.getField(ctx, "dns/nameservers", "dns", &list); err != nil {
+	if err := c.getField(ctx, "dns/nameservers", "dns", &list); err != nil {
 		return nil, err
 	}
 	return nonNil(list), nil
 }
 
 // searchPaths returns the search paths, in order.
-func (a *Client) searchPaths(ctx context.Context) ([]string, error) {
+func (c *Client) searchPaths(ctx context.Context) ([]string, error) {
 	var list []string
-	if err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list); err != nil {
+	if err := c.getField(ctx, "dns/searchpaths", "searchPaths", &list); err != nil {
 		return nil, err
 	}
 	return nonNil(list), nil
@@ -282,9 +283,9 @@ func (a *Client) searchPaths(ctx context.Context) ([]string, error) {
 
 // getField reads one key of a JSON object response. The key must be present;
 // a null value leaves out unchanged, which for a list means empty.
-func (a *Client) getField(ctx context.Context, path, key string, out any) error {
+func (c *Client) getField(ctx context.Context, path, key string, out any) error {
 	var object map[string]json.RawMessage
-	if err := a.do(ctx, http.MethodGet, path, nil, &object); err != nil {
+	if err := c.do(ctx, http.MethodGet, path, nil, &object); err != nil {
 		return err
 	}
 	value, ok := object[key]
@@ -295,8 +296,8 @@ func (a *Client) getField(ctx context.Context, path, key string, out any) error 
 }
 
 // splitDNS returns the nameservers of each split DNS domain.
-func (a *Client) splitDNS(ctx context.Context) (map[string][]string, error) {
-	v, err := a.c.DNS().SplitDNS(ctx)
+func (c *Client) splitDNS(ctx context.Context) (map[string][]string, error) {
+	v, err := c.ts.DNS().SplitDNS(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -314,38 +315,38 @@ func nonNil(v []string) []string {
 }
 
 // SetMagicDNS turns MagicDNS on or off.
-func (a *Client) SetMagicDNS(ctx context.Context, on bool) error {
-	return a.c.DNS().SetPreferences(ctx, tsclient.DNSPreferences{MagicDNS: on})
+func (c *Client) SetMagicDNS(ctx context.Context, on bool) error {
+	return c.ts.DNS().SetPreferences(ctx, tsclient.DNSPreferences{MagicDNS: on})
 }
 
 // SetNameservers replaces the global nameservers.
-func (a *Client) SetNameservers(ctx context.Context, nameservers []string) error {
-	return a.c.DNS().SetNameservers(ctx, nonNil(nameservers))
+func (c *Client) SetNameservers(ctx context.Context, nameservers []string) error {
+	return c.ts.DNS().SetNameservers(ctx, nonNil(nameservers))
 }
 
 // SetSearchPaths replaces the search paths.
-func (a *Client) SetSearchPaths(ctx context.Context, searchPaths []string) error {
-	return a.c.DNS().SetSearchPaths(ctx, nonNil(searchPaths))
+func (c *Client) SetSearchPaths(ctx context.Context, searchPaths []string) error {
+	return c.ts.DNS().SetSearchPaths(ctx, nonNil(searchPaths))
 }
 
 // UpdateSplitDNS sets the nameservers of the domains in patch. A nil list
 // deletes the domain. Domains that patch does not name are left as they are.
-func (a *Client) UpdateSplitDNS(ctx context.Context, patch map[string][]string) error {
-	_, err := a.c.DNS().UpdateSplitDNS(ctx, tsclient.SplitDNSRequest(patch))
+func (c *Client) UpdateSplitDNS(ctx context.Context, patch map[string][]string) error {
+	_, err := c.ts.DNS().UpdateSplitDNS(ctx, tsclient.SplitDNSRequest(patch))
 	return err
 }
 
 // Contacts returns the contact addresses. A contact without an address is
 // nil.
-func (a *Client) Contacts(ctx context.Context) (tailnet.Contacts, error) {
-	c, err := a.c.Contacts().Get(ctx)
+func (c *Client) Contacts(ctx context.Context) (tailnet.Contacts, error) {
+	contacts, err := c.ts.Contacts().Get(ctx)
 	if err != nil {
 		return tailnet.Contacts{}, err
 	}
 	return tailnet.Contacts{
-		Account:  nonEmpty(c.Account.Email),
-		Support:  nonEmpty(c.Support.Email),
-		Security: nonEmpty(c.Security.Email),
+		Account:  nonEmpty(contacts.Account.Email),
+		Support:  nonEmpty(contacts.Support.Email),
+		Security: nonEmpty(contacts.Security.Email),
 	}, nil
 }
 
@@ -358,8 +359,8 @@ func nonEmpty(email string) *string {
 }
 
 // SetContact sets the address of the account, support or security contact.
-func (a *Client) SetContact(ctx context.Context, kind, email string) error {
-	return a.c.Contacts().Update(ctx, tsclient.ContactType(kind), tsclient.UpdateContactRequest{Email: &email})
+func (c *Client) SetContact(ctx context.Context, kind, email string) error {
+	return c.ts.Contacts().Update(ctx, tsclient.ContactType(kind), tsclient.UpdateContactRequest{Email: &email})
 }
 
 // Services and PutService work on the JSON objects themselves instead of the
@@ -367,12 +368,12 @@ func (a *Client) SetContact(ctx context.Context, kind, email string) error {
 // and an update would then clear those fields on the server.
 
 // Services returns every Tailscale Service of the tailnet.
-func (a *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
+func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 	// Read through getField for the same reason as the DNS lists: a
 	// response without the list must not be taken for "no services", which
 	// would plan every declared service as a creation.
 	var list []map[string]json.RawMessage
-	if err := a.getField(ctx, "vip-services", "vipServices", &list); err != nil {
+	if err := c.getField(ctx, "vip-services", "vipServices", &list); err != nil {
 		return nil, err
 	}
 	out := make([]tailnet.Service, 0, len(list))
@@ -398,7 +399,7 @@ func (a *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 
 // PutService creates the service, or replaces the one with the same name. It
 // sends the fields in s.Other unchanged.
-func (a *Client) PutService(ctx context.Context, s tailnet.Service) error {
+func (c *Client) PutService(ctx context.Context, s tailnet.Service) error {
 	object := map[string]any{"name": s.Name}
 	for key, value := range s.Other {
 		object[key] = value
@@ -412,10 +413,10 @@ func (a *Client) PutService(ctx context.Context, s tailnet.Service) error {
 	if len(s.Tags) > 0 {
 		object["tags"] = s.Tags
 	}
-	return a.do(ctx, http.MethodPut, "vip-services/"+url.PathEscape(s.Name), object, nil)
+	return c.do(ctx, http.MethodPut, "vip-services/"+url.PathEscape(s.Name), object, nil)
 }
 
 // DeleteService deletes the service with the given name.
-func (a *Client) DeleteService(ctx context.Context, name string) error {
-	return a.c.Services().Delete(ctx, name)
+func (c *Client) DeleteService(ctx context.Context, name string) error {
+	return c.ts.Services().Delete(ctx, name)
 }

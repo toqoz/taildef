@@ -46,16 +46,9 @@ type app struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
-	// opts holds the API server and the credentials. The commands fill in
-	// the tailnet, which the configuration file or a flag names.
+	// opts holds the API server and the credentials. The tailnet is not
+	// among them: the configuration file or a flag names it later.
 	opts tsapi.Options
-}
-
-// client returns an API client bound to the named tailnet.
-func (a app) client(name string) (*tsapi.Client, error) {
-	opts := a.opts
-	opts.Tailnet = name
-	return tsapi.New(opts)
 }
 
 // run executes one command and returns the process exit code.
@@ -134,7 +127,7 @@ func (a app) runValidate(ctx context.Context, args []string) (int, error) {
 		return exitError, err
 	}
 	if *remote && cfg.Policy != nil {
-		api, err := a.client(cfg.Tailnet)
+		api, err := tsapi.New(cfg.Tailnet, a.opts)
 		if err != nil {
 			return exitError, err
 		}
@@ -154,7 +147,7 @@ func (a app) prepare(ctx context.Context, file string) (*config.Config, *tsapi.C
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
-	api, err := a.client(cfg.Tailnet)
+	api, err := tsapi.New(cfg.Tailnet, a.opts)
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
@@ -266,9 +259,7 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 		return exitError, fmt.Errorf("applied, but the result could not be verified: %w", err)
 	}
 	if !after.Empty() {
-		var still strings.Builder
-		plan.Render(&still, after)
-		a.report("\nStill different after apply:\n" + still.String())
+		a.report("\nStill different after apply:\n" + plan.Render(after))
 		return exitError, errors.New("the tailnet does not match the configuration after apply")
 	}
 	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", p.Changes()))
@@ -289,7 +280,7 @@ func (a app) report(text string) {
 func (a app) show(cfg *config.Config, p plan.Plan, prompt string) error {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "Tailnet: %s\n\n", cfg.Tailnet)
-	plan.Render(&buf, p)
+	buf.WriteString(plan.Render(p))
 	buf.WriteString(prompt)
 	if _, err := a.stdout.Write(buf.Bytes()); err != nil {
 		return fmt.Errorf("the plan could not be written: %w", err)

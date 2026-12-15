@@ -206,8 +206,7 @@ func TestSmoke(t *testing.T) {
 
 		// A write with an ETag that is no longer current must be refused
 		// and reported as a conflict, with any kind of credentials.
-		api, err := tsapi.New(tsapi.Options{
-			Tailnet:           name,
+		api, err := tsapi.New(name, tsapi.Options{
 			APIKey:            os.Getenv("TAILSCALE_API_KEY"),
 			OAuthClientID:     os.Getenv("TAILSCALE_OAUTH_CLIENT_ID"),
 			OAuthClientSecret: os.Getenv("TAILSCALE_OAUTH_CLIENT_SECRET"),

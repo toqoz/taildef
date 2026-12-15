@@ -58,17 +58,17 @@ func (e *env) importAll() {
 }
 
 // edit replaces old with new in a file of the configuration directory.
-func (e *env) edit(name, old, new string) {
+func (e *env) edit(name, from, to string) {
 	e.t.Helper()
 	path := filepath.Join(e.dir, name)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if !strings.Contains(string(data), old) {
-		e.t.Fatalf("%s does not contain %q:\n%s", name, old, data)
+	if !strings.Contains(string(data), from) {
+		e.t.Fatalf("%s does not contain %q:\n%s", name, from, data)
 	}
-	if err := os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), from, to, 1)), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
 }

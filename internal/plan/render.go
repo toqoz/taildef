@@ -10,16 +10,18 @@ import (
 	"unicode"
 )
 
-// Render writes a human-readable description of the plan.
-func Render(w io.Writer, p Plan) {
+// Render returns a human-readable description of the plan.
+func Render(p Plan) string {
+	var b strings.Builder
 	for _, op := range p.Ops {
-		op.render(w)
+		op.render(&b)
 	}
 	if p.Empty() {
-		fmt.Fprintln(w, "No changes. The tailnet matches the configuration.")
-		return
+		b.WriteString("No changes. The tailnet matches the configuration.\n")
+	} else {
+		fmt.Fprintf(&b, "\n%d change(s) to apply.\n", p.Changes())
 	}
-	fmt.Fprintf(w, "\n%d change(s) to apply.\n", p.Changes())
+	return b.String()
 }
 
 // Each operation writes itself as a header line and the values it changes.
