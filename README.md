@@ -167,13 +167,17 @@ prune: [services, splitDNS]
 
 For each map in `prune`, taildef deletes every entry that the file does not declare. The plan marks each of these deletions with `(not declared)` and adds a note that says they are deletions. taildef cannot tell who created an entry, so `prune` also deletes entries that another tool or another configuration file created. Do not prune a map that another tool or another configuration file also writes.
 
+taildef creates and updates services before it deletes any. Before a deletion, it checks that the services it wrote in the same apply are in effect. If one is not, taildef deletes nothing.
+
 taildef rejects a name in `prune` if the file does not contain that map. To delete every service, write `services: {}` and prune `services`.
 
 ### `policy`
 
 `policy` is the path of the policy file. taildef resolves a relative path against the directory of the configuration file.
 
-taildef manages the whole policy file and sends it as written, comments included. Tailscale stores the file in the standard HuJSON format, so taildef compares both sides in that format. taildef ignores a difference in whitespace or in a trailing comma. A difference in a comment is a change. The plan shows the diff in the standard format.
+taildef manages the whole policy file and sends it as written, comments included. Tailscale stores the file in the standard HuJSON format, so taildef compares both sides in that format. taildef ignores a difference in whitespace, in line breaks, or in a trailing comma. A difference in a comment is a change. The plan shows the diff in the standard format.
+
+taildef does not plan a change to a stored policy file that it cannot read. If the API returns an empty or incomplete policy file, the command fails.
 
 If the policy file differs from the stored one, `taildef plan` and `taildef apply` ask the API to validate it. The API checks the file and runs its `tests` and `sshTests`. If validation fails, the command stops before it shows a plan, and taildef applies nothing, including changes to other sections.
 
@@ -211,7 +215,7 @@ taildef sends the changed settings in one request. If the API refuses one of the
 
 ### `contacts`
 
-The keys are `account`, `support`, and `security`. Each value is an email address. When taildef changes a contact, Tailscale sends a verification email to the new address.
+The keys are `account`, `support`, and `security`. Each value is an email address. When taildef changes a contact, Tailscale sends a verification email to the new address. Until someone confirms it, Tailscale keeps using the previous address, and the plan prints a note for that contact.
 
 ### `services`
 
