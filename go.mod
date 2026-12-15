@@ -8,4 +8,4 @@ require (
 	tailscale.com/client/tailscale/v2 v2.12.0
 )
 
-require golang.org/x/oauth2 v0.34.0 // indirect
+require golang.org/x/oauth2 v0.34.0

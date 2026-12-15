@@ -126,7 +126,7 @@ func (a app) runValidate(ctx context.Context, args []string) (int, error) {
 		return exitError, err
 	}
 	if *remote && cfg.Policy != nil {
-		api, err := tsapi.New(cfg.Tailnet, a.opts)
+		api, err := tsapi.New(ctx, cfg.Tailnet, a.opts)
 		if err != nil {
 			return exitError, err
 		}
@@ -146,7 +146,7 @@ func (a app) prepare(ctx context.Context, file string) (*config.Config, *tsapi.C
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
-	api, err := tsapi.New(cfg.Tailnet, a.opts)
+	api, err := tsapi.New(ctx, cfg.Tailnet, a.opts)
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}

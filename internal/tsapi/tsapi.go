@@ -15,6 +15,8 @@ import (
 	"slices"
 	"time"
 
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 	tsclient "tailscale.com/client/tailscale/v2"
 
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -37,8 +39,8 @@ type Options struct {
 
 // New returns a client bound to the named tailnet. The tailnet is always sent
 // by name, so credentials that belong to another tailnet are rejected by the
-// server.
-func New(name string, opts Options) (*Client, error) {
+// server. Requests for an OAuth access token end when ctx does.
+func New(ctx context.Context, name string, opts Options) (*Client, error) {
 	if err := tailnet.CheckName(name); err != nil {
 		return nil, fmt.Errorf("tailnet: %w", err)
 	}
@@ -61,7 +63,6 @@ func New(name string, opts Options) (*Client, error) {
 			methods++
 		}
 	}
-	var auth tsclient.Auth
 	switch {
 	case methods == 0:
 		return nil, errors.New("no credentials: set TAILSCALE_API_KEY, or TAILSCALE_OAUTH_CLIENT_ID with TAILSCALE_OAUTH_CLIENT_SECRET or TAILSCALE_ID_TOKEN")
@@ -72,17 +73,27 @@ func New(name string, opts Options) (*Client, error) {
 	case opts.OAuthClientID == "":
 		return nil, errors.New("TAILSCALE_OAUTH_CLIENT_ID is required")
 	case opts.OAuthClientSecret != "":
-		auth = &tsclient.OAuth{ClientID: opts.OAuthClientID, ClientSecret: opts.OAuthClientSecret}
+		// The client library's OAuth support fetches the token with a client
+		// that has no timeout and a context that is never cancelled, so a
+		// token endpoint that does not answer would hang the command. Here
+		// the fetch uses the client above and the caller's context.
+		credentials := clientcredentials.Config{
+			ClientID:     opts.OAuthClientID,
+			ClientSecret: opts.OAuthClientSecret,
+			TokenURL:     base.JoinPath("api", "v2", "oauth", "token").String(),
+		}
+		timeout := httpClient.Timeout
+		httpClient = credentials.Client(context.WithValue(ctx, oauth2.HTTPClient, httpClient))
+		httpClient.Timeout = timeout
 	default:
+		// The exchange of the ID token uses the client above, and with it
+		// the timeout. It does not end early when ctx does.
 		token := opts.IDToken
-		auth = &tsclient.IdentityFederation{
+		federation := &tsclient.IdentityFederation{
 			ClientID:    opts.OAuthClientID,
 			IDTokenFunc: func() (string, error) { return token, nil },
 		}
-	}
-	if auth != nil {
-		// The returned client adds an access token to every request.
-		httpClient = auth.HTTPClient(httpClient, base.String())
+		httpClient = federation.HTTPClient(httpClient, base.String())
 	}
 	return &Client{ts: &tsclient.Client{
 		Tailnet:   name,
