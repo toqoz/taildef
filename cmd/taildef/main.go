@@ -1,3 +1,5 @@
+// Command taildef manages the tailnet-wide configuration of a Tailscale
+// network from files, and keeps no state between runs.
 package main
 
 import (
@@ -30,7 +32,7 @@ func main() {
 		stdin:  os.Stdin,
 		stdout: os.Stdout,
 		stderr: os.Stderr,
-		api: tsapi.Options{
+		opts: tsapi.Options{
 			BaseURL:           os.Getenv("TAILSCALE_BASE_URL"),
 			APIKey:            os.Getenv("TAILSCALE_API_KEY"),
 			OAuthClientID:     os.Getenv("TAILSCALE_OAUTH_CLIENT_ID"),

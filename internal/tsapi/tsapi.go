@@ -215,28 +215,28 @@ func (a *Client) do(ctx context.Context, method, path string, in, out any) error
 func (a *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, error) {
 	var d tailnet.DNS
 	if want.MagicDNS != nil {
-		v, err := a.MagicDNS(ctx)
+		v, err := a.magicDNS(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.magicDNS: %w", err)
 		}
 		d.MagicDNS = &v
 	}
 	if want.Nameservers != nil {
-		v, err := a.Nameservers(ctx)
+		v, err := a.nameservers(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.nameservers: %w", err)
 		}
 		d.Nameservers = &v
 	}
 	if want.SearchPaths != nil {
-		v, err := a.SearchPaths(ctx)
+		v, err := a.searchPaths(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.searchPaths: %w", err)
 		}
 		d.SearchPaths = &v
 	}
 	if want.SplitDNS != nil {
-		v, err := a.SplitDNS(ctx)
+		v, err := a.splitDNS(ctx)
 		if err != nil {
 			return tailnet.DNS{}, fmt.Errorf("read dns.splitDNS: %w", err)
 		}
@@ -249,8 +249,8 @@ func (a *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, er
 // which returns false or an empty list when the response lacks the key.
 // Importing that would record "no nameservers" for a tailnet that has some.
 
-// MagicDNS reports whether MagicDNS is on.
-func (a *Client) MagicDNS(ctx context.Context) (bool, error) {
+// magicDNS reports whether MagicDNS is on.
+func (a *Client) magicDNS(ctx context.Context) (bool, error) {
 	// A pointer tells null from false.
 	var on *bool
 	if err := a.getField(ctx, "dns/preferences", "magicDNS", &on); err != nil {
@@ -262,8 +262,8 @@ func (a *Client) MagicDNS(ctx context.Context) (bool, error) {
 	return *on, nil
 }
 
-// Nameservers returns the global nameservers, in order.
-func (a *Client) Nameservers(ctx context.Context) ([]string, error) {
+// nameservers returns the global nameservers, in order.
+func (a *Client) nameservers(ctx context.Context) ([]string, error) {
 	var list []string
 	if err := a.getField(ctx, "dns/nameservers", "dns", &list); err != nil {
 		return nil, err
@@ -271,8 +271,8 @@ func (a *Client) Nameservers(ctx context.Context) ([]string, error) {
 	return nonNil(list), nil
 }
 
-// SearchPaths returns the search paths, in order.
-func (a *Client) SearchPaths(ctx context.Context) ([]string, error) {
+// searchPaths returns the search paths, in order.
+func (a *Client) searchPaths(ctx context.Context) ([]string, error) {
 	var list []string
 	if err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list); err != nil {
 		return nil, err
@@ -294,8 +294,8 @@ func (a *Client) getField(ctx context.Context, path, key string, out any) error 
 	return json.Unmarshal(value, out)
 }
 
-// SplitDNS returns the nameservers of each split DNS domain.
-func (a *Client) SplitDNS(ctx context.Context) (map[string][]string, error) {
+// splitDNS returns the nameservers of each split DNS domain.
+func (a *Client) splitDNS(ctx context.Context) (map[string][]string, error) {
 	v, err := a.c.DNS().SplitDNS(ctx)
 	if err != nil {
 		return nil, err

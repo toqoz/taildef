@@ -42,7 +42,7 @@ func (e *env) run(stdin string, args ...string) (int, string) {
 		stdin:  strings.NewReader(stdin),
 		stdout: &out,
 		stderr: &out,
-		api:    tsapi.Options{BaseURL: e.url, APIKey: e.apiKey},
+		opts:   tsapi.Options{BaseURL: e.url, APIKey: e.apiKey},
 	}
 	code := a.run(context.Background(), args)
 	return code, out.String()
@@ -212,7 +212,7 @@ func TestApplyStopsWhenTheTailnetChangesDuringConfirmation(t *testing.T) {
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	a := app{stdin: stdin, stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: stdin, stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(context.Background(), []string{"apply", "-f", e.config()}); code != exitError {
 		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
 	}
@@ -238,7 +238,7 @@ func TestApplyIgnoresReorderedServiceSetsDuringConfirmation(t *testing.T) {
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	a := app{stdin: stdin, stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: stdin, stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(context.Background(), []string{"apply", "-f", e.config()}); code != exitOK {
 		t.Fatalf("exit %d, want %d\n%s", code, exitOK, out.String())
 	}
@@ -259,7 +259,7 @@ func TestApplyIgnoresAnUnmanagedSplitDNSDomainChangedDuringConfirmation(t *testi
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	a := app{stdin: stdin, stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: stdin, stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(context.Background(), []string{"apply", "-f", e.config()}); code != exitOK {
 		t.Fatalf("exit %d, want %d\n%s", code, exitOK, out.String())
 	}
@@ -292,7 +292,7 @@ func TestOAuthClientAuthenticatesEveryRequest(t *testing.T) {
 	// Settings go through taildef's own requests and DNS through the client
 	// library. Both must carry the access token.
 	var out bytes.Buffer
-	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, OAuthClientID: "client-id", OAuthClientSecret: "client-secret"}}
+	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, OAuthClientID: "client-id", OAuthClientSecret: "client-secret"}}
 	if code := a.run(context.Background(), []string{"apply", "--yes", "-f", e.config()}); code != exitOK {
 		t.Fatalf("exit %d, want %d\n%s", code, exitOK, out.String())
 	}
@@ -309,7 +309,7 @@ func TestFailedConfirmationReadAppliesNothing(t *testing.T) {
 		return copy(p, "yes"), errors.New("input broke")
 	})
 	var out bytes.Buffer
-	a := app{stdin: stdin, stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: stdin, stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(context.Background(), []string{"apply", "-f", e.config()}); code != exitError {
 		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
 	}
@@ -569,7 +569,7 @@ func TestCancellingAtThePromptAppliesNothing(t *testing.T) {
 	defer hold.Close()
 	var out syncBuffer
 	out.onPrompt = cancel
-	a := app{stdin: stdin, stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: stdin, stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(ctx, []string{"apply", "-f", e.config()}); code != exitError {
 		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
 	}
@@ -624,7 +624,7 @@ func TestApplyStopsWhenThePlanCannotBeShown(t *testing.T) {
 	e.importAll()
 	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
 	var errOut bytes.Buffer
-	a := app{stdin: strings.NewReader("yes\n"), stdout: failingWriter{}, stderr: &errOut, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: strings.NewReader("yes\n"), stdout: failingWriter{}, stderr: &errOut, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	for _, args := range [][]string{{"apply", "-f", e.config()}, {"apply", "-f", e.config(), "--yes"}, {"plan", "-f", e.config()}} {
 		if code := a.run(context.Background(), args); code != exitError {
 			t.Errorf("%v: exit %d, want %d", args, code, exitError)
@@ -656,7 +656,7 @@ func TestApplyReportSurvivesAFailingStdout(t *testing.T) {
 
 	// Stdout takes the plan and then breaks.
 	var errOut bytes.Buffer
-	a := app{stdin: strings.NewReader(""), stdout: &breakingWriter{}, stderr: &errOut, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: strings.NewReader(""), stdout: &breakingWriter{}, stderr: &errOut, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(context.Background(), []string{"apply", "-f", e.config(), "--yes"}); code != exitError {
 		t.Fatalf("exit %d, want %d", code, exitError)
 	}
@@ -686,7 +686,7 @@ func TestServiceEditedDuringConfirmationIsNotDeleted(t *testing.T) {
 		return copy(p, "yes\n"), nil
 	})
 	var out bytes.Buffer
-	a := app{stdin: stdin, stdout: &out, stderr: &out, api: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	a := app{stdin: stdin, stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	if code := a.run(context.Background(), []string{"apply", "-f", e.config()}); code != exitError {
 		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
 	}

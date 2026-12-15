@@ -46,14 +46,14 @@ type app struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
-	// api holds the API server and the credentials. The commands fill in
+	// opts holds the API server and the credentials. The commands fill in
 	// the tailnet, which the configuration file or a flag names.
-	api tsapi.Options
+	opts tsapi.Options
 }
 
 // client returns an API client bound to the named tailnet.
 func (a app) client(name string) (*tsapi.Client, error) {
-	opts := a.api
+	opts := a.opts
 	opts.Tailnet = name
 	return tsapi.New(opts)
 }
@@ -64,16 +64,16 @@ func (a app) run(ctx context.Context, args []string) int {
 		fmt.Fprint(a.stderr, usage)
 		return exitError
 	}
-	var run func(context.Context, []string) (int, error)
+	var cmd func(context.Context, []string) (int, error)
 	switch args[0] {
 	case "import":
-		run = a.runImport
+		cmd = a.runImport
 	case "validate":
-		run = a.runValidate
+		cmd = a.runValidate
 	case "plan":
-		run = a.runPlan
+		cmd = a.runPlan
 	case "apply":
-		run = a.runApply
+		cmd = a.runApply
 	case "version":
 		if len(args) > 1 {
 			fmt.Fprintf(a.stderr, "taildef version takes no arguments\n\n%s", usage)
@@ -95,7 +95,7 @@ func (a app) run(ctx context.Context, args []string) int {
 		fmt.Fprintf(a.stderr, "unknown command %q\n\n%s", args[0], usage)
 		return exitError
 	}
-	code, err := run(ctx, args[1:])
+	code, err := cmd(ctx, args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		return exitOK
 	}

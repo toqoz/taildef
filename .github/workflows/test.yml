@@ -17,6 +17,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      # The smoke test needs a real tailnet and does not run here, but it
+      # shares a package with the other tests and must keep compiling.
+      - run: go vet -tags smoke ./cmd/taildef
       - run: go test -race -count=1 ./...
 
   nix:
