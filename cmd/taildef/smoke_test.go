@@ -172,6 +172,21 @@ func TestSmoke(t *testing.T) {
 		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 	})
 
+	t.Run("HTTPS and MagicDNS in one apply", func(t *testing.T) {
+		set := func(on string) func(string) string {
+			return func(s string) string {
+				s = regexp.MustCompile(`httpsEnabled: \w+`).ReplaceAllString(s, "httpsEnabled: "+on)
+				return regexp.MustCompile(`magicDNS: \w+`).ReplaceAllString(s, "magicDNS: "+on)
+			}
+		}
+		write(t, config, set("false")(read(t, config)))
+		want(t, 0, "apply", "--yes", "-f", config)
+		// Settings are written before DNS, so HTTPS is turned on while
+		// MagicDNS is still off. The API must accept that order.
+		edit(t, config, set("true"))
+		applyAndVerify(t, "httpsEnabled: false -> true", "~ dns.magicDNS")
+	})
+
 	t.Run("policy", func(t *testing.T) {
 		edit(t, policy, func(p string) string {
 			return "// taildef smoke test: this comment must survive.\n" + patchPolicy(t, p, "tagOwners", tag, `["autogroup:admin"]`)
