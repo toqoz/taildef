@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	tsclient "tailscale.com/client/tailscale/v2"
@@ -377,6 +378,10 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 		return nil, err
 	}
 	out := make([]tailnet.Service, 0, len(list))
+	// By name, so that the result does not depend on the order of the list.
+	slices.SortFunc(list, func(a, b map[string]json.RawMessage) int {
+		return bytes.Compare(a["name"], b["name"])
+	})
 	for _, object := range list {
 		var s tailnet.Service
 		for key, field := range map[string]any{"name": &s.Name, "comment": &s.Comment, "ports": &s.Ports, "tags": &s.Tags} {
@@ -392,6 +397,12 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 		if len(object) > 0 {
 			s.Other = object
 		}
+		// Ports and tags are sets, and the API does not preserve their
+		// order. Sorted, two reads of an unchanged service are equal, which
+		// apply relies on after the prompt, and an import of the same
+		// tailnet always writes the same file.
+		slices.Sort(s.Ports)
+		slices.Sort(s.Tags)
 		out = append(out, s)
 	}
 	return out, nil
