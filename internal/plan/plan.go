@@ -33,6 +33,9 @@ type State struct {
 // configuration.
 type Plan struct {
 	ops []op
+	// notes say what a reader of the plan could otherwise get wrong. They
+	// are not part of what Equal compares.
+	notes []string
 }
 
 // Equal reports whether both plans make the same changes to the same state.
@@ -62,7 +65,8 @@ func sameOp(a, b op) bool {
 	return reflect.DeepEqual(a, b)
 }
 
-// Empty reports whether the tailnet already matches the configuration.
+// Empty reports whether the tailnet already matches everything the
+// configuration manages.
 func (p Plan) Empty() bool { return len(p.ops) == 0 }
 
 // ChangesPolicy reports whether the plan replaces the policy file.
@@ -219,7 +223,59 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		p.ops = append(p.ops, diffServices(*cfg.Services, *state.Services, cfg.Prunes(config.PruneServices))...)
 	}
 
+	p.notes = notes(cfg, state, p.ops)
 	return p, nil
+}
+
+// notes returns what the operations alone do not say. A plan without changes
+// reads as "the file describes the tailnet", which is not so while a map holds
+// entries that the file does not declare. And a deletion by prune removes an
+// entry whoever created it, which the person who approves the plan should
+// read next to it.
+func notes(cfg *config.Config, state State, ops []op) []string {
+	var out []string
+	kept := func(n int, one, many, collection string) {
+		switch {
+		case n == 1:
+			out = append(out, fmt.Sprintf("1 %s is not declared in the file; it is kept, because prune does not list %s", one, collection))
+		case n > 1:
+			out = append(out, fmt.Sprintf("%d %s are not declared in the file; they are kept, because prune does not list %s", n, many, collection))
+		}
+	}
+	if cfg.DNS != nil && cfg.DNS.SplitDNS != nil && state.DNS != nil && !cfg.Prunes(config.PruneSplitDNS) {
+		n := 0
+		for domain := range deref(state.DNS.SplitDNS) {
+			if _, declared := (*cfg.DNS.SplitDNS)[domain]; !declared {
+				n++
+			}
+		}
+		kept(n, "split DNS domain", "split DNS domains", config.PruneSplitDNS)
+	}
+	if cfg.Services != nil && state.Services != nil && !cfg.Prunes(config.PruneServices) {
+		n := 0
+		for _, s := range *state.Services {
+			if _, declared := (*cfg.Services)[s.Name]; !declared {
+				n++
+			}
+		}
+		kept(n, "service", "services", config.PruneServices)
+	}
+	if slices.ContainsFunc(ops, func(o op) bool {
+		switch o := o.(type) {
+		case serviceDelete:
+			return true
+		case splitDNSUpdate:
+			for _, servers := range o.Patch {
+				if servers == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}) {
+		out = append(out, "the entries marked (not declared) will be deleted; taildef cannot tell who created them")
+	}
+	return out
 }
 
 // formatPolicy returns a policy file in the standard HuJSON format, or the

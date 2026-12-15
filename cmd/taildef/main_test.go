@@ -175,7 +175,7 @@ func TestClosedStdoutDoesNotHideWhatWasApplied(t *testing.T) {
 	if len(server.Writes) != 1 {
 		t.Fatalf("writes = %q, want the one change", server.Writes)
 	}
-	for _, want := range []string{"applied  dns.magicDNS", "The tailnet matches the configuration"} {
+	for _, want := range []string{"applied  dns.magicDNS", "The tailnet matches everything the file manages"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr does not contain %q:\n%s", want, stderr)
 		}

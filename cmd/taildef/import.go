@@ -45,7 +45,7 @@ func (a app) runImport(ctx context.Context, args []string) error {
 	// Checked before any request, and enforced again when writing.
 	for _, p := range []string{configPath, policyPath} {
 		if _, err := os.Lstat(p); err == nil {
-			return fmt.Errorf("%s already exists; import only writes new files", p)
+			return fmt.Errorf("%s already exists; import only writes new files, so choose another --out directory", p)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

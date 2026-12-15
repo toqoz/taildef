@@ -507,7 +507,7 @@ func TestPlanGolden(t *testing.T) {
 func TestApplyReachesAStateThatNeedsNoMoreWrites(t *testing.T) {
 	e := everyOperation(t)
 	out := e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
-	wantContains(t, out, "The tailnet matches the configuration.")
+	wantContains(t, out, "The tailnet matches everything the file manages.")
 
 	e.server.Writes = nil
 	wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
@@ -622,6 +622,72 @@ func TestServiceWriteNamesAnUnknownFieldThatChanged(t *testing.T) {
 	e.wantWrites()
 }
 
+// A plan without changes must not read as "the file describes the tailnet"
+// while the tailnet holds entries that the file left out.
+func TestPlanNotesWhatIsKeptWithoutPrune(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.server.SplitDNS["other.example.com"] = []string{"10.9.9.9"}
+	e.server.Services["svc:a"] = faketailscale.Service{Name: "svc:a"}
+	e.server.Services["svc:b"] = faketailscale.Service{Name: "svc:b"}
+	out := e.wantExit(exitOK, "", "plan", "-f", e.config())
+	wantContains(t, out,
+		"note: 1 split DNS domain is not declared in the file; it is kept, because prune does not list splitDNS",
+		"note: 2 services are not declared in the file; they are kept, because prune does not list services",
+		"No changes. The tailnet matches everything the file manages.",
+	)
+
+	// With prune the same entries are deletions, and the plan says what
+	// that means.
+	e.edit("tailnet.yaml", "services:", "prune: [services, splitDNS]\nservices:")
+	out = e.wantExit(exitDiff, "", "plan", "-f", e.config())
+	wantContains(t, out, "note: the entries marked (not declared) will be deleted; taildef cannot tell who created them")
+	if strings.Contains(out, "is kept") || strings.Contains(out, "are kept") {
+		t.Errorf("a pruned collection is reported as kept:\n%s", out)
+	}
+}
+
+func TestMissingConfigurationFileSaysHowToGetOne(t *testing.T) {
+	e := newEnv(t)
+	out := e.wantExit(exitError, "", "plan", "-f", filepath.Join(e.dir, "nope.yaml"))
+	wantContains(t, out, "no configuration file at", "nope.yaml", "pass -f FILE", "taildef import")
+}
+
+func TestValidateSaysWhatItChecked(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	wantContains(t, e.wantExit(exitOK, "", "validate", "-f", e.config()), "checked for syntax only", "validate --remote")
+	wantContains(t, e.wantExit(exitOK, "", "validate", "--remote", "-f", e.config()), "Tailscale accepted the policy file")
+}
+
+// An interrupt that arrives after the writes must not read as "nothing
+// happened".
+func TestInterruptAfterTheWritesIsNotReportedAsCancelled(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	written := false
+	e.server.BeforeWrite = func(method, path string) { written = true }
+	e.server.BeforeRead = func(path string) {
+		if written {
+			cancel()
+		}
+	}
+	var out bytes.Buffer
+	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	code := a.run(ctx, []string{"apply", "--yes", "-f", e.config()})
+	e.server.Settle()
+	if code != exitError {
+		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
+	}
+	wantContains(t, out.String(), "applied  dns.magicDNS", "interrupted after the changes above were applied; they were not verified")
+	if strings.Contains(out.String(), "nothing was changed") {
+		t.Errorf("the apply claims that nothing was changed:\n%s", out.String())
+	}
+}
+
 func TestTopLevelCommands(t *testing.T) {
 	e := newEnv(t)
 	wantContains(t, e.wantExit(exitError, ""), "Usage: taildef <command>")
@@ -629,6 +695,7 @@ func TestTopLevelCommands(t *testing.T) {
 	wantContains(t, e.wantExit(exitOK, "", "--help"), "Usage: taildef <command>")
 	wantContains(t, e.wantExit(exitError, "", "destroy"), `unknown command "destroy"`, "Usage: taildef <command>")
 	wantContains(t, e.wantExit(exitOK, "", "version"), "taildef ")
+	wantContains(t, e.wantExit(exitOK, "", "--version"), "taildef ")
 	wantContains(t, e.wantExit(exitError, "", "version", "-v"), "taildef version takes no arguments")
 }
 

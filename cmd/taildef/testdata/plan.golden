@@ -28,7 +28,6 @@ Tailnet: example.com
     "support@example.com" -> "help@example.com"
 + services["svc:db"]
     ports: ["tcp:5432"]
-    tags: []
     comment: "primary"
 ~ services["svc:web"]
     ports: ["tcp:443"] -> ["tcp:443","tcp:80"]
@@ -36,5 +35,6 @@ Tailnet: example.com
     ports: ["tcp:22"]
     tags: []
     comment: "retired"
+note: the entries marked (not declared) will be deleted; taildef cannot tell who created them
 
 13 change(s) to apply.

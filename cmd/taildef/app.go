@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"runtime/debug"
 	"strings"
 
@@ -33,14 +35,24 @@ var version string
 // to report.
 var errChanges = errors.New("the plan has changes")
 
-// describe returns the text to show for an error. An interrupted request
-// fails with the address it was sent to and the reason "context canceled",
-// which says less than that the command was cancelled.
+// describe returns the text to show for an error that ends a command. An
+// interrupted request fails with the address it was sent to and the reason
+// "context canceled". Where such an error ends a command, nothing has been
+// written yet, and that is what the person who interrupted wants to know.
 func describe(err error) string {
 	if errors.Is(err, context.Canceled) {
-		return "cancelled"
+		return "cancelled; nothing was changed"
 	}
 	return err.Error()
+}
+
+// load reads the configuration file, with an error that says how to get one
+// when there is none.
+func load(file string) (*config.Config, error) {
+	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no configuration file at %s; pass -f FILE, or create one with \"taildef import --tailnet NAME --out DIR\"", file)
+	}
+	return config.Load(file)
 }
 
 const usage = `Usage: taildef <command> [flags]
@@ -81,7 +93,7 @@ func (a app) run(ctx context.Context, args []string) int {
 		cmd = a.runPlan
 	case "apply":
 		cmd = a.runApply
-	case "version":
+	case "version", "--version":
 		if len(args) > 1 {
 			fmt.Fprintf(a.stderr, "taildef version takes no arguments\n\n%s", usage)
 			return exitError
@@ -135,7 +147,7 @@ func (a app) parse(fs *flag.FlagSet, args []string) error {
 	case err != nil:
 		return fmt.Errorf("%w; run %q for the flags", err, fs.Name()+" -h")
 	case fs.NArg() > 0:
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		return fmt.Errorf("unexpected argument %q; %s takes only flags", fs.Arg(0), fs.Name())
 	}
 	return nil
 }
@@ -147,7 +159,7 @@ func (a app) runValidate(ctx context.Context, args []string) error {
 	if err := a.parse(fs, args); err != nil {
 		return err
 	}
-	cfg, err := config.Load(*file)
+	cfg, err := load(*file)
 	if err != nil {
 		return err
 	}
@@ -160,7 +172,15 @@ func (a app) runValidate(ctx context.Context, args []string) error {
 			return fmt.Errorf("policy validation failed: %w", err)
 		}
 	}
-	if _, err := fmt.Fprintln(a.stdout, "Configuration is valid."); err != nil {
+	// "Valid" alone would read as more than was checked.
+	result := "Configuration is valid."
+	switch {
+	case cfg.Policy != nil && *remote:
+		result += " Tailscale accepted the policy file."
+	case cfg.Policy != nil:
+		result += " The policy file was checked for syntax only; run \"taildef validate --remote\" to have Tailscale check it."
+	}
+	if _, err := fmt.Fprintln(a.stdout, result); err != nil {
 		return fmt.Errorf("the result could not be written: %w", err)
 	}
 	return nil
@@ -178,7 +198,7 @@ type prepared struct {
 // plan. A changed policy is validated by the API here, before anything is
 // written, so that failing policy tests block every other change as well.
 func (a app) prepare(ctx context.Context, file string) (prepared, error) {
-	cfg, err := config.Load(file)
+	cfg, err := load(file)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -192,7 +212,7 @@ func (a app) prepare(ctx context.Context, file string) (prepared, error) {
 	}
 	if p.ChangesPolicy() {
 		if err := api.ValidatePolicy(ctx, cfg.PolicyHuJSON); err != nil {
-			return prepared{}, fmt.Errorf("policy validation failed: %w", err)
+			return prepared{}, fmt.Errorf("policy validation failed, so nothing was changed: %w", err)
 		}
 	}
 	return prepared{cfg, api, p}, nil
@@ -256,7 +276,7 @@ func (a app) runApply(ctx context.Context, args []string) error {
 			return err
 		}
 		if answer != "yes" {
-			return errors.New("apply cancelled")
+			return errors.New("apply cancelled; nothing was changed")
 		}
 
 		// The plan was approved against a state that may be stale by now.
@@ -280,7 +300,13 @@ func (a app) runApply(ctx context.Context, args []string) error {
 			fmt.Fprintf(&report, "applied  %s\n", r.Target)
 		case plan.Failed:
 			failed = true
-			fmt.Fprintf(&report, "FAILED   %s: %s\n", r.Target, describe(r.Err))
+			// An interrupted write may or may not have arrived, like any
+			// other failed write, which the error below says.
+			reason := r.Err.Error()
+			if errors.Is(r.Err, context.Canceled) {
+				reason = "interrupted"
+			}
+			fmt.Fprintf(&report, "FAILED   %s: %s\n", r.Target, reason)
 		case plan.Pending:
 			fmt.Fprintf(&report, "skipped  %s\n", r.Target)
 		}
@@ -292,6 +318,10 @@ func (a app) runApply(ctx context.Context, args []string) error {
 
 	// Reading back proves the result instead of trusting the responses.
 	after, err := build(ctx, api, cfg)
+	if errors.Is(err, context.Canceled) {
+		// Not the general "cancelled": by now everything was written.
+		return errors.New("interrupted after the changes above were applied; they were not verified, so run plan to check the result")
+	}
 	if err != nil {
 		return fmt.Errorf("applied, but the result could not be verified: %w", err)
 	}
@@ -299,7 +329,7 @@ func (a app) runApply(ctx context.Context, args []string) error {
 		a.report("\nStill different after apply:\n" + after.Render())
 		return errors.New("the tailnet does not match the configuration after apply")
 	}
-	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", p.Changes()))
+	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches everything the file manages.\n", p.Changes()))
 	return nil
 }
 
@@ -341,7 +371,9 @@ func (a app) readLine(ctx context.Context) (string, error) {
 	}()
 	select {
 	case <-ctx.Done():
-		return "", errors.New("apply cancelled")
+		// The cursor is still behind the prompt.
+		fmt.Fprintln(a.stdout)
+		return "", errors.New("apply cancelled; nothing was changed")
 	case r := <-done:
 		if r.err != nil && !errors.Is(r.err, io.EOF) {
 			// A failed read can still carry text. Taking that text for an

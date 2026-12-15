@@ -17,8 +17,14 @@ func (p Plan) Render() string {
 	for _, op := range p.ops {
 		op.render(&b)
 	}
+	for _, note := range p.notes {
+		fmt.Fprintf(&b, "note: %s\n", visible(note))
+	}
 	if p.Empty() {
-		b.WriteString("No changes. The tailnet matches the configuration.\n")
+		if len(p.notes) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("No changes. The tailnet matches everything the file manages.\n")
 	} else {
 		fmt.Fprintf(&b, "\n%d change(s) to apply.\n", p.Changes())
 	}
@@ -121,10 +127,18 @@ func (o contactUpdate) render(w *strings.Builder) {
 
 func (o servicePut) render(w *strings.Builder) {
 	if o.Old == nil {
+		// Only what the service gets. An empty list or an empty comment
+		// would read as something the file asks for.
 		header(w, "+", o)
-		line(w, "ports: %s", list(o.New.Ports))
-		line(w, "tags: %s", list(o.New.Tags))
-		line(w, "comment: %s", quote(o.New.Comment))
+		if len(o.New.Ports) > 0 {
+			line(w, "ports: %s", list(o.New.Ports))
+		}
+		if len(o.New.Tags) > 0 {
+			line(w, "tags: %s", list(o.New.Tags))
+		}
+		if o.New.Comment != "" {
+			line(w, "comment: %s", quote(o.New.Comment))
+		}
 		return
 	}
 	header(w, "~", o)
