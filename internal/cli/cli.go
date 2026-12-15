@@ -163,11 +163,9 @@ func (a App) prepare(ctx context.Context, file string) (*config.Config, *tsapi.C
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
-	for _, op := range p.Ops {
-		if _, ok := op.(plan.PolicyUpdate); ok {
-			if err := api.ValidatePolicy(ctx, cfg.PolicyHuJSON); err != nil {
-				return nil, nil, plan.Plan{}, fmt.Errorf("policy validation failed: %w", err)
-			}
+	if p.ChangesPolicy() {
+		if err := api.ValidatePolicy(ctx, cfg.PolicyHuJSON); err != nil {
+			return nil, nil, plan.Plan{}, fmt.Errorf("policy validation failed: %w", err)
 		}
 	}
 	return cfg, api, p, nil

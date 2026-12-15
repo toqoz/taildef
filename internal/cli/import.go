@@ -13,7 +13,6 @@ import (
 	"github.com/tailscale/hujson"
 
 	"github.com/toqoz/taildef/internal/config"
-	"github.com/toqoz/taildef/internal/plan"
 	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
@@ -141,7 +140,7 @@ func readAll(ctx context.Context, api *tsapi.Client, name string, want func(stri
 	if want("dns") {
 		// Asking for every key reads every DNS setting.
 		all := tailnet.DNS{MagicDNS: new(bool), Nameservers: &[]string{}, SearchPaths: &[]string{}, SplitDNS: &map[string][]string{}}
-		v, err := plan.ReadDNS(ctx, api, all)
+		v, err := api.ReadDNS(ctx, all)
 		if err != nil {
 			return config.Config{}, nil, nil, err
 		}

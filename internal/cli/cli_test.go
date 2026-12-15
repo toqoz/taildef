@@ -43,7 +43,7 @@ func (e *env) run(stdin string, args ...string) (int, string) {
 		Stdin:  strings.NewReader(stdin),
 		Stdout: &out,
 		Stderr: &out,
-		API: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey},
+		API:    tsapi.Options{BaseURL: e.url, APIKey: e.apiKey},
 	}
 	code := app.Run(context.Background(), args)
 	return code, out.String()

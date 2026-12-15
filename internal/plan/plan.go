@@ -37,6 +37,14 @@ type Plan struct {
 // Empty reports whether the tailnet already matches the configuration.
 func (p Plan) Empty() bool { return len(p.Ops) == 0 }
 
+// ChangesPolicy reports whether the plan replaces the policy file.
+func (p Plan) ChangesPolicy() bool {
+	return slices.ContainsFunc(p.Ops, func(op Op) bool {
+		_, ok := op.(PolicyUpdate)
+		return ok
+	})
+}
+
 // Changes counts what a reader of the plan sees as separate changes: each
 // setting and each split DNS domain on its own, everything else once.
 func (p Plan) Changes() int {

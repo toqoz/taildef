@@ -210,6 +210,41 @@ func (a *Client) do(ctx context.Context, method, path string, in, out any) error
 	return json.Unmarshal(data, out)
 }
 
+// ReadDNS reads the DNS keys that are set in want, and no others, so that
+// credentials need access only to those.
+func (a *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, error) {
+	var d tailnet.DNS
+	if want.MagicDNS != nil {
+		v, err := a.MagicDNS(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.magicDNS: %w", err)
+		}
+		d.MagicDNS = &v
+	}
+	if want.Nameservers != nil {
+		v, err := a.Nameservers(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.nameservers: %w", err)
+		}
+		d.Nameservers = &v
+	}
+	if want.SearchPaths != nil {
+		v, err := a.SearchPaths(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.searchPaths: %w", err)
+		}
+		d.SearchPaths = &v
+	}
+	if want.SplitDNS != nil {
+		v, err := a.SplitDNS(ctx)
+		if err != nil {
+			return tailnet.DNS{}, fmt.Errorf("read dns.splitDNS: %w", err)
+		}
+		d.SplitDNS = &v
+	}
+	return d, nil
+}
+
 // The three DNS reads below go through do instead of the client library,
 // which returns false or an empty list when the response lacks the key.
 // Importing that would record "no nameservers" for a tailnet that has some.

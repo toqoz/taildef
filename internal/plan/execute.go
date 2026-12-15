@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/toqoz/taildef/internal/config"
-	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
@@ -29,7 +28,7 @@ func Read(ctx context.Context, api *tsapi.Client, cfg *config.Config) (State, er
 		s.Settings = &v
 	}
 	if cfg.DNS != nil {
-		v, err := ReadDNS(ctx, api, *cfg.DNS)
+		v, err := api.ReadDNS(ctx, *cfg.DNS)
 		if err != nil {
 			return State{}, err
 		}
@@ -64,40 +63,6 @@ func sorted(list []string) []string {
 	list = slices.Clone(list)
 	slices.Sort(list)
 	return list
-}
-
-// ReadDNS fetches the DNS settings that are set in want.
-func ReadDNS(ctx context.Context, api *tsapi.Client, want tailnet.DNS) (tailnet.DNS, error) {
-	var d tailnet.DNS
-	if want.MagicDNS != nil {
-		v, err := api.MagicDNS(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.magicDNS: %w", err)
-		}
-		d.MagicDNS = &v
-	}
-	if want.Nameservers != nil {
-		v, err := api.Nameservers(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.nameservers: %w", err)
-		}
-		d.Nameservers = &v
-	}
-	if want.SearchPaths != nil {
-		v, err := api.SearchPaths(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.searchPaths: %w", err)
-		}
-		d.SearchPaths = &v
-	}
-	if want.SplitDNS != nil {
-		v, err := api.SplitDNS(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.splitDNS: %w", err)
-		}
-		d.SplitDNS = &v
-	}
-	return d, nil
 }
 
 // Status is the outcome of one operation.
