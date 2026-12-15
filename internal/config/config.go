@@ -448,7 +448,8 @@ func (c *Config) validate() error {
 
 // file and fileService are Config and tailnet.ServiceSpec as Marshal writes
 // them. They differ from those only in the type of a service comment. A test
-// compares the keys and their order.
+// compares the keys and their order, and Marshal fills both without naming
+// the fields, so a new field that Marshal does not copy does not compile.
 type file struct {
 	Version  int                     `yaml:"version"`
 	Tailnet  string                  `yaml:"tailnet"`
@@ -475,7 +476,7 @@ func (c *Config) Marshal() ([]byte, error) {
 	if c.Services != nil {
 		services := map[string]fileService{}
 		for name, spec := range *c.Services {
-			s := fileService{Ports: spec.Ports, Tags: spec.Tags}
+			s := fileService{spec.Ports, spec.Tags, nil}
 			switch {
 			case spec.Comment == nil:
 			case strings.Contains(*spec.Comment, "\n"):

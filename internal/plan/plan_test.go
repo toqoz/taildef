@@ -71,6 +71,43 @@ func TestDiffSettingsCoversEveryField(t *testing.T) {
 	}
 }
 
+func TestDiffServicesCoversEveryField(t *testing.T) {
+	typ := reflect.TypeFor[tailnet.ServiceSpec]()
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+
+		// Only this field is declared, and it differs from the tailnet.
+		changed := reflect.New(field.Type.Elem())
+		switch v := changed.Interface().(type) {
+		case *string:
+			*v = "changed"
+		case *[]string:
+			*v = []string{"changed"}
+		default:
+			t.Fatalf("%s: this test cannot make a %s differ", name, field.Type)
+		}
+		var spec tailnet.ServiceSpec
+		reflect.ValueOf(&spec).Elem().Field(i).Set(changed)
+
+		cfg := &config.Config{Services: new(map[string]tailnet.ServiceSpec{"svc:web": spec})}
+		p, err := Build(cfg, State{Services: new([]tailnet.Service{{Name: "svc:web"}})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.ops) != 1 {
+			t.Fatalf("%s: ops = %+v, want one update; diffServices must compare every field of ServiceSpec", name, p.ops)
+		}
+		put, ok := p.ops[0].(servicePut)
+		if !ok {
+			t.Fatalf("%s: op = %T", name, p.ops[0])
+		}
+		if got := put.New.Differences(tailnet.Service{Name: "svc:web"}); len(got) != 1 || got[0] != name {
+			t.Errorf("%s: the update changes %q, want this field alone", name, got)
+		}
+	}
+}
+
 func TestBuildFailsOnUnknownCurrentValue(t *testing.T) {
 	cfg := &config.Config{Settings: &tailnet.Settings{RouteSelection: new("regional-routing")}}
 	if _, err := Build(cfg, State{Settings: &tailnet.Settings{}}); err == nil || !strings.Contains(err.Error(), "routeSelection") {
