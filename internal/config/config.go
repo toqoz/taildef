@@ -263,12 +263,12 @@ func (c *Config) validate() error {
 		}
 	}
 	if ct := c.Contacts; ct != nil {
-		for _, c := range []struct {
+		for _, contact := range []struct {
 			name  string
 			email *string
 		}{{"account", ct.Account}, {"support", ct.Support}, {"security", ct.Security}} {
-			if c.email != nil && !strings.Contains(*c.email, "@") {
-				fail("contacts.%s: must be an email address", c.name)
+			if contact.email != nil && !strings.Contains(*contact.email, "@") {
+				fail("contacts.%s: must be an email address", contact.name)
 			}
 		}
 	}

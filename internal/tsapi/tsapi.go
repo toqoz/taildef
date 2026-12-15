@@ -100,6 +100,7 @@ type Client struct {
 	c *tsclient.Client
 }
 
+// Policy returns the policy file as stored, with the ETag of that version.
 func (a *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
 	raw, err := a.c.PolicyFile().Raw(ctx)
 	if err != nil {
@@ -108,10 +109,15 @@ func (a *Client) Policy(ctx context.Context) (tailnet.Policy, error) {
 	return tailnet.Policy{HuJSON: raw.HuJSON, ETag: raw.ETag}, nil
 }
 
+// ValidatePolicy asks the API to check a policy file and run its tests. It
+// stores nothing.
 func (a *Client) ValidatePolicy(ctx context.Context, hujson string) error {
 	return a.c.PolicyFile().Validate(ctx, hujson)
 }
 
+// SetPolicy stores a policy file, but only while the stored version still has
+// the given ETag. If the policy file changed in between, it returns
+// tailnet.ErrPolicyConflict and stores nothing.
 func (a *Client) SetPolicy(ctx context.Context, hujson, etag string) error {
 	// Without an ETag the write would be unconditional and could overwrite
 	// a concurrent change.
@@ -132,6 +138,8 @@ func (a *Client) SetPolicy(ctx context.Context, hujson, etag string) error {
 // JSON object keeps exactly the keys that are present.
 const settingsPath = "settings"
 
+// Settings returns the tailnet settings. A setting that the response lacks
+// stays nil.
 func (a *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
 	var s tailnet.Settings
 	if err := a.do(ctx, http.MethodGet, settingsPath, nil, &s); err != nil {
@@ -149,6 +157,8 @@ func (a *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
 	return s, nil
 }
 
+// UpdateSettings changes the settings that are set in patch and leaves the
+// others as they are.
 func (a *Client) UpdateSettings(ctx context.Context, patch tailnet.Settings) error {
 	return a.do(ctx, http.MethodPatch, settingsPath, patch, nil)
 }
@@ -204,6 +214,7 @@ func (a *Client) do(ctx context.Context, method, path string, in, out any) error
 // which returns false or an empty list when the response lacks the key.
 // Importing that would record "no nameservers" for a tailnet that has some.
 
+// MagicDNS reports whether MagicDNS is on.
 func (a *Client) MagicDNS(ctx context.Context) (bool, error) {
 	// A pointer tells null from false.
 	var on *bool
@@ -216,16 +227,22 @@ func (a *Client) MagicDNS(ctx context.Context) (bool, error) {
 	return *on, nil
 }
 
+// Nameservers returns the global nameservers, in order.
 func (a *Client) Nameservers(ctx context.Context) ([]string, error) {
 	var list []string
-	err := a.getField(ctx, "dns/nameservers", "dns", &list)
-	return nonNil(list), err
+	if err := a.getField(ctx, "dns/nameservers", "dns", &list); err != nil {
+		return nil, err
+	}
+	return nonNil(list), nil
 }
 
+// SearchPaths returns the search paths, in order.
 func (a *Client) SearchPaths(ctx context.Context) ([]string, error) {
 	var list []string
-	err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list)
-	return nonNil(list), err
+	if err := a.getField(ctx, "dns/searchpaths", "searchPaths", &list); err != nil {
+		return nil, err
+	}
+	return nonNil(list), nil
 }
 
 // getField reads one key of a JSON object response. The key must be present;
@@ -242,12 +259,16 @@ func (a *Client) getField(ctx context.Context, path, key string, out any) error 
 	return json.Unmarshal(value, out)
 }
 
+// SplitDNS returns the nameservers of each split DNS domain.
 func (a *Client) SplitDNS(ctx context.Context) (map[string][]string, error) {
 	v, err := a.c.DNS().SplitDNS(ctx)
-	if v == nil {
-		return map[string][]string{}, err
+	if err != nil {
+		return nil, err
 	}
-	return v, err
+	if v == nil {
+		v = map[string][]string{}
+	}
+	return v, nil
 }
 
 func nonNil(v []string) []string {
@@ -257,23 +278,30 @@ func nonNil(v []string) []string {
 	return v
 }
 
+// SetMagicDNS turns MagicDNS on or off.
 func (a *Client) SetMagicDNS(ctx context.Context, on bool) error {
 	return a.c.DNS().SetPreferences(ctx, tsclient.DNSPreferences{MagicDNS: on})
 }
 
+// SetNameservers replaces the global nameservers.
 func (a *Client) SetNameservers(ctx context.Context, nameservers []string) error {
 	return a.c.DNS().SetNameservers(ctx, nonNil(nameservers))
 }
 
+// SetSearchPaths replaces the search paths.
 func (a *Client) SetSearchPaths(ctx context.Context, searchPaths []string) error {
 	return a.c.DNS().SetSearchPaths(ctx, nonNil(searchPaths))
 }
 
+// UpdateSplitDNS sets the nameservers of the domains in patch. A nil list
+// deletes the domain. Domains that patch does not name are left as they are.
 func (a *Client) UpdateSplitDNS(ctx context.Context, patch map[string][]string) error {
 	_, err := a.c.DNS().UpdateSplitDNS(ctx, tsclient.SplitDNSRequest(patch))
 	return err
 }
 
+// Contacts returns the contact addresses. A contact without an address is
+// nil.
 func (a *Client) Contacts(ctx context.Context) (tailnet.Contacts, error) {
 	c, err := a.c.Contacts().Get(ctx)
 	if err != nil {
@@ -294,6 +322,7 @@ func nonEmpty(email string) *string {
 	return &email
 }
 
+// SetContact sets the address of the account, support or security contact.
 func (a *Client) SetContact(ctx context.Context, kind, email string) error {
 	return a.c.Contacts().Update(ctx, tsclient.ContactType(kind), tsclient.UpdateContactRequest{Email: &email})
 }
@@ -302,6 +331,7 @@ func (a *Client) SetContact(ctx context.Context, kind, email string) error {
 // client library's type. That type would drop every field it does not list,
 // and an update would then clear those fields on the server.
 
+// Services returns every Tailscale Service of the tailnet.
 func (a *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 	// Read through getField for the same reason as the DNS lists: a
 	// response without the list must not be taken for "no services", which
@@ -331,6 +361,8 @@ func (a *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 	return out, nil
 }
 
+// PutService creates the service, or replaces the one with the same name. It
+// sends the fields in s.Other unchanged.
 func (a *Client) PutService(ctx context.Context, s tailnet.Service) error {
 	object := map[string]any{"name": s.Name}
 	for key, value := range s.Other {
@@ -348,6 +380,7 @@ func (a *Client) PutService(ctx context.Context, s tailnet.Service) error {
 	return a.do(ctx, http.MethodPut, "vip-services/"+url.PathEscape(s.Name), object, nil)
 }
 
+// DeleteService deletes the service with the given name.
 func (a *Client) DeleteService(ctx context.Context, name string) error {
 	return a.c.Services().Delete(ctx, name)
 }
