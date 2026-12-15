@@ -567,7 +567,7 @@ func TestServiceChangedDuringApplyIsNotOverwritten(t *testing.T) {
 		}
 	}
 	out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
-	wantContains(t, out, "applied  settings", `FAILED   services["svc:web"]: the service changed since the plan was computed`)
+	wantContains(t, out, "applied  settings", `FAILED   services["svc:web"]: the service changed since the plan was computed, in tags; it was not written`)
 	e.wantWrites("PATCH /settings")
 }
 
@@ -600,6 +600,36 @@ func TestApplyReportsAResultItCannotVerify(t *testing.T) {
 	}
 	out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
 	wantContains(t, out, "applied  dns.magicDNS", "applied, but the result could not be verified")
+}
+
+// A field that taildef does not know and that changes on its own stops the
+// write, and the error names it.
+func TestServiceWriteNamesAnUnknownFieldThatChanged(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", `comment: ""`, "comment: front door")
+	e.server.ServiceExtra = map[string]map[string]any{"svc:web": {"lastSeen": 1}}
+	reads := 0
+	// Each read of the services sees another value.
+	e.server.BeforeRead = func(path string) {
+		if path == "/vip-services" {
+			reads++
+			e.server.ServiceExtra["svc:web"]["lastSeen"] = reads
+		}
+	}
+	out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
+	wantContains(t, out, `FAILED   services["svc:web"]: the service changed since the plan was computed, in lastSeen; it was not written`)
+	e.wantWrites()
+}
+
+func TestTopLevelCommands(t *testing.T) {
+	e := newEnv(t)
+	wantContains(t, e.wantExit(exitError, ""), "Usage: taildef <command>")
+	wantContains(t, e.wantExit(exitOK, "", "help"), "Usage: taildef <command>")
+	wantContains(t, e.wantExit(exitOK, "", "--help"), "Usage: taildef <command>")
+	wantContains(t, e.wantExit(exitError, "", "destroy"), `unknown command "destroy"`, "Usage: taildef <command>")
+	wantContains(t, e.wantExit(exitOK, "", "version"), "taildef ")
+	wantContains(t, e.wantExit(exitError, "", "version", "-v"), "taildef version takes no arguments")
 }
 
 func TestFlagErrorsAreShownOnce(t *testing.T) {

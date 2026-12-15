@@ -13,6 +13,8 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("version: 1\ntailnet: example.com\nprune: [services, splitDNS]\ndns:\n  magicDNS: true\n  nameservers: [1.1.1.1]\n  searchPaths: []\n  splitDNS: {corp.example.com: [10.0.0.53]}\nservices:\n  svc:web: {ports: [tcp:443], tags: [tag:web], comment: 3.10}\n"))
 	f.Add([]byte("version: 1\ntailnet: example.com\ncontacts: {account: ops@example.com}\nsettings: {}\n"))
 	f.Add([]byte("version: 1\ntailnet: example.com\nprune: []\nservices: {}\n"))
+	f.Add([]byte("version: 1\ntailnet: example.com\nservices:\n  svc:web: {comment: \"\\xff\"}\n"))
+	f.Add([]byte("version: 1\ntailnet: example.com\nservices:\n  svc:web: {comment: !!binary aGVsbG8=}\n"))
 	f.Add([]byte("version: 1.0\ntailnet: \"-\"\ndns: {<<: {magicDNS: true}}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, err := Parse(data)

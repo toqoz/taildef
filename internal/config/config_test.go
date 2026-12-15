@@ -84,6 +84,8 @@ func TestParseRejects(t *testing.T) {
 		"yes for true":       {head + "settings:\n  devicesApprovalOn: yes\n", "write true or false"},
 		"capital True":       {head + "dns:\n  magicDNS: True\n", "write true or false"},
 		"quoted number":      {head + "settings:\n  devicesKeyDurationDays: \"90\"\n", "cannot unmarshal"},
+		"tagged value":       {head + "services:\n  svc:web:\n    comment: !!binary aGVsbG8=\n", "the tag !!binary is not supported"},
+		"tagged text":        {head + "services:\n  svc:web:\n    comment: !!str 123\n", "is not supported"},
 		"wrong version":      {"version: 2\ntailnet: example.com\n", "version: must be 1"},
 		"missing tailnet":    {"version: 1\n", "tailnet: must name the tailnet explicitly"},
 		"default tailnet":    {"version: 1\ntailnet: \"-\"\n", "tailnet: must name the tailnet explicitly"},

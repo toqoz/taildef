@@ -82,8 +82,9 @@ type Service struct {
 	Ports   []string
 	Tags    []string
 	// Other holds every field of the stored service that is not listed
-	// above, as the API returned it. An update sends these fields back
-	// unchanged, including ones this version of taildef does not know.
+	// above, including ones this version of taildef does not know. The
+	// values are the API's JSON in a canonical form, so that equal values
+	// are equal bytes. An update sends these fields back.
 	Other map[string]json.RawMessage
 }
 

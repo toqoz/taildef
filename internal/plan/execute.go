@@ -1,11 +1,14 @@
 package plan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -149,8 +152,37 @@ func serviceUnchanged(ctx context.Context, api *tsapi.Client, name string, old *
 	if i := slices.IndexFunc(list, func(s tailnet.Service) bool { return s.Name == name }); i >= 0 {
 		current = &list[i]
 	}
-	if !reflect.DeepEqual(current, old) {
-		return errors.New("the service changed since the plan was computed; it was not written")
+	if reflect.DeepEqual(current, old) {
+		return nil
 	}
-	return nil
+	switch {
+	case current == nil:
+		return errors.New("the service was deleted since the plan was computed; it was not written")
+	case old == nil:
+		return errors.New("the service was created since the plan was computed; it was not written")
+	}
+	// The fields are named, because one that keeps changing on its own
+	// would stop every write of the service. That is a field this version
+	// of taildef does not know how to treat, and the name says which.
+	var changed []string
+	if current.Comment != old.Comment {
+		changed = append(changed, "comment")
+	}
+	if !slices.Equal(current.Ports, old.Ports) {
+		changed = append(changed, "ports")
+	}
+	if !slices.Equal(current.Tags, old.Tags) {
+		changed = append(changed, "tags")
+	}
+	for _, key := range slices.Sorted(maps.Keys(current.Other)) {
+		if !bytes.Equal(current.Other[key], old.Other[key]) {
+			changed = append(changed, key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(old.Other)) {
+		if _, ok := current.Other[key]; !ok {
+			changed = append(changed, key)
+		}
+	}
+	return fmt.Errorf("the service changed since the plan was computed, in %s; it was not written", strings.Join(changed, ", "))
 }

@@ -66,6 +66,8 @@ type Server struct {
 	// are handled in full and then left unanswered: the connection is
 	// closed, as when the network fails after the request arrived.
 	LoseResponse []string
+	// BeforeRead, when set, runs before each read is handled.
+	BeforeRead func(path string)
 	// BeforeWrite, when set, runs before each write is handled. Tests use
 	// it to change the state in the middle of a run.
 	BeforeWrite func(method, path string)
@@ -178,6 +180,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isWrite := r.Method != http.MethodGet && path != "/acl/validate"
+	if r.Method == http.MethodGet && s.BeforeRead != nil {
+		s.BeforeRead(path)
+	}
 	if isWrite && s.BeforeWrite != nil {
 		s.BeforeWrite(r.Method, path)
 	}

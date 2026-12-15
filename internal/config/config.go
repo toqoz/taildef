@@ -133,12 +133,16 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// checkNodes rejects aliases, nulls, and mapping keys that are not distinct
+// checkNodes rejects explicit tags, aliases, nulls, and mapping keys that are not distinct
 // plain strings. An explicit null is ambiguous between "unmanaged" and
 // "empty". A key with another type, such as !!binary, can decode to the same
 // string as its neighbor and silently replace it.
 func checkNodes(n *yaml.Node) error {
 	switch {
+	case n.Style&yaml.TaggedStyle != 0:
+		// A tag such as !!binary makes the value something other than
+		// the text that is written.
+		return fmt.Errorf("line %d: the tag %s is not supported; write the value itself", n.Line, n.Tag)
 	case n.Kind == yaml.AliasNode:
 		return fmt.Errorf("line %d: aliases are not supported", n.Line)
 	case n.Kind == yaml.ScalarNode && n.Tag == "!!null":
