@@ -26,5 +26,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      # A failure prints the input and the command that runs it again.
       - run: go test -run '^$' -fuzz '^${{ matrix.test }}$' -fuzztime 2m ${{ matrix.package }}
+      # Go writes the failing input to a new file under testdata, and the
+      # file is gone with the runner. This prints it.
+      - if: failure()
+        run: git ls-files --others --exclude-standard | xargs -r tail -v -n +1
