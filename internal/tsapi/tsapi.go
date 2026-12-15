@@ -57,8 +57,9 @@ func New(ctx context.Context, name string, opts Options) (*Client, error) {
 		}
 		base = u
 	}
-	// The retry is the innermost layer, below the credentials: each attempt
-	// then carries the token that is valid at that moment.
+	// The retry is the innermost layer, below the credentials, so it serves
+	// every kind of credentials. An attempt carries the token of the first
+	// one; the waits are far shorter than the life of a token.
 	httpClient := &http.Client{Timeout: time.Minute, Transport: retryReads{http.DefaultTransport}}
 
 	methods := 0
