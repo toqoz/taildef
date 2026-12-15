@@ -46,6 +46,7 @@ func (e *env) run(stdin string, args ...string) (int, string) {
 		opts:   tsapi.Options{BaseURL: e.url, APIKey: e.apiKey},
 	}
 	code := a.run(context.Background(), args)
+	e.server.Settle()
 	return code, out.String()
 }
 
@@ -449,11 +450,10 @@ func TestSectionsWithoutKeysAreNotRead(t *testing.T) {
 
 var update = flag.Bool("update", false, "rewrite the golden files instead of comparing with them")
 
-// TestPlanGolden fixes the whole text of a plan that contains every kind of
-// operation. The plan is what a person approves, so a change to any line of
-// it should show up in review. Run "go test ./cmd/taildef -update" to accept
-// a change.
-func TestPlanGolden(t *testing.T) {
+// everyOperation returns a fake tailnet and a configuration that differs from
+// it in a way that needs every kind of operation.
+func everyOperation(t *testing.T) *env {
+	t.Helper()
 	e := newEnv(t)
 	e.server.Services["svc:old"] = faketailscale.Service{Name: "svc:old", Ports: []string{"tcp:22"}, Comment: "retired"}
 	e.server.SplitDNS["old.example.com"] = []string{"10.0.9.53"}
@@ -472,7 +472,15 @@ func TestPlanGolden(t *testing.T) {
 	e.edit("tailnet.yaml", "  svc:old:\n    ports:\n      - tcp:22\n    tags: []\n    comment: retired\n", "  svc:db:\n    ports:\n      - tcp:5432\n    comment: primary\n")
 	e.edit("tailnet.yaml", "      - tcp:443\n", "      - tcp:443\n      - tcp:80\n")
 	e.edit("tailnet.yaml", "services:", "prune: [services, splitDNS]\nservices:")
+	return e
+}
 
+// TestPlanGolden fixes the whole text of a plan that contains every kind of
+// operation. The plan is what a person approves, so a change to any line of
+// it should show up in review. Run "go test ./cmd/taildef -update" to accept
+// a change.
+func TestPlanGolden(t *testing.T) {
+	e := everyOperation(t)
 	got := e.wantExit(exitDiff, "", "plan", "-f", e.config())
 	golden := filepath.Join("testdata", "plan.golden")
 	if *update {
@@ -490,6 +498,84 @@ func TestPlanGolden(t *testing.T) {
 	}
 	if got != string(want) {
 		t.Errorf("the plan differs from %s; if the change is intended, run the test with -update\n--- got\n%s\n--- want\n%s", golden, got, want)
+	}
+}
+
+// The tests below fix what the tool promises as a whole, on the plan that
+// needs every kind of operation.
+
+func TestApplyReachesAStateThatNeedsNoMoreWrites(t *testing.T) {
+	e := everyOperation(t)
+	out := e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
+	wantContains(t, out, "The tailnet matches the configuration.")
+
+	e.server.Writes = nil
+	wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
+	e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
+	e.wantWrites()
+}
+
+// A write can reach the server and take effect although the response never
+// arrives. Whichever write that happens to, the next apply must finish the
+// job without repeating it.
+func TestApplyConvergesAfterALostResponse(t *testing.T) {
+	// One clean run lists the writes of this plan.
+	clean := everyOperation(t)
+	clean.wantExit(exitOK, "", "apply", "--yes", "-f", clean.config())
+	var routes []string
+	for _, w := range clean.server.Writes {
+		fields := strings.Fields(w)
+		routes = append(routes, fields[0]+" "+fields[1])
+	}
+	if len(routes) < 9 {
+		t.Fatalf("writes = %q, want at least one of each kind", routes)
+	}
+
+	for _, route := range routes {
+		t.Run(route, func(t *testing.T) {
+			e := everyOperation(t)
+			e.server.LoseResponse = []string{route}
+			out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
+			wantContains(t, out, "FAILED", "a failed write may still have taken effect")
+
+			e.server.LoseResponse = nil
+			e.server.Writes = nil
+			e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
+			for _, w := range e.server.Writes {
+				if strings.HasPrefix(w, route+" ") || w == route {
+					t.Errorf("the write that had taken effect was sent again: %q", w)
+				}
+			}
+			wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
+		})
+	}
+}
+
+func TestImportDoesNotDependOnTheOrderTheAPIAnswersIn(t *testing.T) {
+	first, second := newEnv(t), newEnv(t)
+	for _, e := range []*env{first, second} {
+		web := e.server.Services["svc:web"]
+		web.Ports = []string{"tcp:443", "tcp:80", "tcp:8443"}
+		web.Tags = []string{"tag:web", "tag:edge"}
+		e.server.Services["svc:web"] = web
+	}
+	web := second.server.Services["svc:web"]
+	slices.Reverse(web.Ports)
+	slices.Reverse(web.Tags)
+	second.server.Services["svc:web"] = web
+	first.importAll()
+	second.importAll()
+
+	a, err := os.ReadFile(first.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(second.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) {
+		t.Errorf("the same tailnet was imported as two different files:\n%s\n---\n%s", a, b)
 	}
 }
 

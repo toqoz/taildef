@@ -59,6 +59,10 @@ type Server struct {
 	// Fail maps "METHOD /path/below/the/tailnet" to a status code to return
 	// instead of handling the request.
 	Fail map[string]int
+	// LoseResponse lists writes, as "METHOD /path/below/the/tailnet", that
+	// are handled in full and then left unanswered: the connection is
+	// closed, as when the network fails after the request arrived.
+	LoseResponse []string
 	// BeforeWrite, when set, runs before each write is handled. Tests use
 	// it to change the state in the middle of a run.
 	BeforeWrite func(method, path string)
@@ -117,6 +121,15 @@ func (s *Server) Start() string {
 // Close stops the HTTP server.
 func (s *Server) Close() { s.httpServer.Close() }
 
+// Settle returns once no request is being handled. A client can see a
+// connection end before the handler has returned, in particular when the
+// response is lost on purpose. Tests call Settle before they touch the fields
+// again.
+func (s *Server) Settle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+}
+
 // ReplacePolicy stores a new policy version, as a concurrent editor would.
 // It may be called from BeforeWrite.
 func (s *Server) ReplacePolicy(policy string) {
@@ -168,6 +181,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status, ok := s.Fail[r.Method+" "+path]; ok {
 		fail(w, status, "injected failure")
 		return
+	}
+	if isWrite && slices.Contains(s.LoseResponse, r.Method+" "+path) {
+		// The handler below runs against a response nobody reads, and then
+		// the connection is dropped. The server recovers this panic.
+		w = httptest.NewRecorder()
+		defer panic(http.ErrAbortHandler)
 	}
 	if r.Method == http.MethodGet {
 		s.Reads = append(s.Reads, path)
