@@ -63,8 +63,8 @@ func TestParseReportsErrorsInAStableOrder(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	const head = "version: 1\ntailnet: example.com\n"
 	for name, tc := range map[string]struct{ in, want string }{
-		"unknown key":        {head + "setings: {}\n", "field setings not found"},
-		"unknown nested key": {head + "dns:\n  magicDns: true\n", "field magicDns not found"},
+		"unknown key":        {head + "setings: {}\n", `the file has no key "setings"; its keys are contacts, dns, policy, prune, services, settings, tailnet, version`},
+		"unknown nested key": {head + "dns:\n  magicDns: true\n", `line 4: dns has no key "magicDns"`},
 		"duplicate key":      {head + "dns: {}\ndns: {}\n", "already defined"},
 		"null section":       {head + "dns:\n", "null is not allowed"},
 		"null field":         {head + "dns:\n  searchPaths: ~\n", "null is not allowed"},
@@ -83,7 +83,10 @@ func TestParseRejects(t *testing.T) {
 		"hexadecimal":        {head + "settings:\n  devicesKeyDurationDays: 0x5A\n", "not a whole number in decimal"},
 		"yes for true":       {head + "settings:\n  devicesApprovalOn: yes\n", "write true or false"},
 		"capital True":       {head + "dns:\n  magicDNS: True\n", "write true or false"},
-		"quoted number":      {head + "settings:\n  devicesKeyDurationDays: \"90\"\n", "cannot unmarshal"},
+		"quoted number":      {head + "settings:\n  devicesKeyDurationDays: \"90\"\n", "settings.devicesKeyDurationDays: must be a number, without quotes"},
+		"list for text":      {head + "services:\n  svc:web:\n    comment: [a]\n", `services["svc:web"].comment: must be a single value`},
+		"text for list":      {head + "dns:\n  nameservers: 1.1.1.1\n", "dns.nameservers: must be a list"},
+		"text for section":   {head + "settings: on\n", "settings: must be a map of keys"},
 		"tagged value":       {head + "services:\n  svc:web:\n    comment: !!binary aGVsbG8=\n", "the tag !!binary is not supported"},
 		"tagged text":        {head + "services:\n  svc:web:\n    comment: !!str 123\n", "is not supported"},
 		"wrong version":      {"version: 2\ntailnet: example.com\n", "version: must be 1"},

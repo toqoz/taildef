@@ -94,7 +94,7 @@ func Parse(data []byte) (*Config, error) {
 	if err := checkNodes(&root); err != nil {
 		return nil, err
 	}
-	if err := checkScalars(&root, reflect.TypeFor[Config]()); err != nil {
+	if err := checkShape(&root, reflect.TypeFor[Config](), ""); err != nil {
 		return nil, err
 	}
 
@@ -168,45 +168,98 @@ func checkNodes(n *yaml.Node) error {
 	return nil
 }
 
-// checkScalars rejects a number or a truth value that is not written the one
-// plain way: a whole number in decimal, and true or false. Decoding accepts
-// more and changes it without an error. It cuts the fraction off 90.5, reads
-// 030 as the octal number 24, and reads yes as true. A text field needs no
-// such check, because it receives a scalar exactly as written.
-func checkScalars(n *yaml.Node, t reflect.Type) error {
+// checkShape compares the file with the shape of the configuration and
+// reports the first place where they differ, in terms of the file: which key
+// is not known, and which value has the wrong form. The decoder would report
+// the same in terms of Go types.
+//
+// It also rejects a number or a truth value that is not written the one plain
+// way: a whole number in decimal, and true or false. Decoding accepts more and
+// changes it without an error. It cuts the fraction off 90.5, reads 030 as the
+// octal number 24, and reads yes as true. A text field needs no such check,
+// because it receives a scalar exactly as written.
+func checkShape(n *yaml.Node, t reflect.Type, path string) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	switch {
-	case n.Kind == yaml.DocumentNode && len(n.Content) == 1:
-		return checkScalars(n.Content[0], t)
-	case n.Kind == yaml.ScalarNode && t.Kind() == reflect.Int && !decimal.MatchString(n.Value):
-		return fmt.Errorf("line %d: %s is not a whole number in decimal", n.Line, n.Value)
-	case n.Kind == yaml.ScalarNode && t.Kind() == reflect.Bool && n.Value != "true" && n.Value != "false":
-		return fmt.Errorf("line %d: write true or false, not %s", n.Line, n.Value)
-	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Struct:
+	switch n.Kind {
+	case 0:
+		return nil // an empty file, which the decoder reports
+	case yaml.DocumentNode:
+		if len(n.Content) != 1 {
+			return nil
+		}
+		return checkShape(n.Content[0], t, path)
+	}
+	where := path
+	if where == "" {
+		where = "the file"
+	}
+	wrong := func(format string, args ...any) error {
+		return fmt.Errorf("line %d: %s: %s", n.Line, where, fmt.Sprintf(format, args...))
+	}
+	quoted := n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0
+
+	switch t.Kind() {
+	case reflect.Struct:
+		if n.Kind != yaml.MappingNode {
+			return wrong("must be a map of keys")
+		}
 		fields := map[string]reflect.Type{}
 		for i := range t.NumField() {
-			name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ",")
-			fields[name] = t.Field(i).Type
+			if name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ","); name != "-" {
+				fields[name] = t.Field(i).Type
+			}
 		}
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			field, ok := fields[n.Content[i].Value]
+			key := n.Content[i]
+			field, ok := fields[key.Value]
 			if !ok {
-				continue
+				return fmt.Errorf("line %d: %s has no key %q; its keys are %s", key.Line, where, key.Value, strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
 			}
-			if err := checkScalars(n.Content[i+1], field); err != nil {
+			if err := checkShape(n.Content[i+1], field, strings.TrimPrefix(path+"."+key.Value, ".")); err != nil {
 				return err
 			}
 		}
-	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Map, n.Kind == yaml.SequenceNode && t.Kind() == reflect.Slice:
-		for i, c := range n.Content {
-			if n.Kind == yaml.MappingNode && i%2 == 0 {
-				continue
-			}
-			if err := checkScalars(c, t.Elem()); err != nil {
+	case reflect.Map:
+		if n.Kind != yaml.MappingNode {
+			return wrong("must be a map")
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if err := checkShape(n.Content[i+1], t.Elem(), fmt.Sprintf("%s[%q]", path, n.Content[i].Value)); err != nil {
 				return err
 			}
+		}
+	case reflect.Slice:
+		if n.Kind != yaml.SequenceNode {
+			return wrong("must be a list")
+		}
+		for i, c := range n.Content {
+			if err := checkShape(c, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+	case reflect.String:
+		if n.Kind != yaml.ScalarNode {
+			return wrong("must be a single value, not a list or a map")
+		}
+	case reflect.Int:
+		switch {
+		case n.Kind != yaml.ScalarNode:
+			return wrong("must be a number, not a list or a map")
+		case quoted:
+			return wrong("must be a number, without quotes")
+		case !decimal.MatchString(n.Value):
+			return wrong("%s is not a whole number in decimal", n.Value)
+		}
+	case reflect.Bool:
+		switch {
+		case n.Kind != yaml.ScalarNode:
+			return wrong("must be true or false, not a list or a map")
+		case quoted:
+			return wrong("must be true or false, without quotes")
+		case n.Value != "true" && n.Value != "false":
+			return wrong("write true or false, not %s", n.Value)
 		}
 	}
 	return nil
