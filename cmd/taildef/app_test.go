@@ -694,6 +694,18 @@ func TestImportDoesNotFollowADanglingLink(t *testing.T) {
 	wantContains(t, out, "already exists")
 }
 
+func TestImportNotesSurviveAFailingStdout(t *testing.T) {
+	e := newEnv(t)
+	delete(e.server.Settings, "httpsEnabled")
+	var errOut bytes.Buffer
+	a := app{stdin: strings.NewReader(""), stdout: failingWriter{}, stderr: &errOut, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	if code := a.run(context.Background(), []string{"import", "--tailnet", e.server.Tailnet, "--out", e.dir}); code != exitOK {
+		t.Fatalf("exit %d, want %d\n%s", code, exitOK, errOut.String())
+	}
+	// Without the note, the file would pass for a complete import.
+	wantContains(t, errOut.String(), "wrote ", "no value for settings.httpsEnabled")
+}
+
 func TestApplyReportSurvivesAFailingStdout(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()

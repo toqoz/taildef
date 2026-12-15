@@ -266,8 +266,9 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 	return exitOK, nil
 }
 
-// report writes what apply did. By now writes have been attempted, so the
-// account of them must not be lost: if stdout fails, it goes to stderr.
+// report writes what a command did. By now the tailnet or the files have been
+// written, so the account of that must not be lost: if stdout fails, it goes
+// to stderr.
 func (a app) report(text string) {
 	if _, err := io.WriteString(a.stdout, text); err != nil {
 		io.WriteString(a.stderr, text)

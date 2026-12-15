@@ -95,12 +95,16 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 		}
 		created = append(created, f.path)
 	}
+	// The notes say which keys the import left out. They must not be lost
+	// with a broken stdout, or the files would pass for a complete import.
+	var report strings.Builder
 	for _, path := range created {
-		fmt.Fprintf(a.stdout, "wrote %s\n", path)
+		fmt.Fprintf(&report, "wrote %s\n", path)
 	}
 	for _, key := range omitted {
-		fmt.Fprintf(a.stdout, "note: the API returned no value for %s, which can mean that the credentials may not read it; it is not in the configuration and stays unmanaged\n", key)
+		fmt.Fprintf(&report, "note: the API returned no value for %s, which can mean that the credentials may not read it; it is not in the configuration and stays unmanaged\n", key)
 	}
+	a.report(report.String())
 	return exitOK, nil
 }
 
