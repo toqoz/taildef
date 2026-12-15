@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -93,7 +94,7 @@ func Parse(data []byte) (*Config, error) {
 	if err := checkNodes(&root); err != nil {
 		return nil, err
 	}
-	if err := checkWholeNumbers(&root, reflect.TypeFor[Config]()); err != nil {
+	if err := checkScalars(&root, reflect.TypeFor[Config]()); err != nil {
 		return nil, err
 	}
 
@@ -163,18 +164,22 @@ func checkNodes(n *yaml.Node) error {
 	return nil
 }
 
-// checkWholeNumbers rejects a number with a fraction where t holds a whole
-// number: decoding would cut the fraction off without an error. A text field
-// needs no such check, because it receives a scalar exactly as written.
-func checkWholeNumbers(n *yaml.Node, t reflect.Type) error {
+// checkScalars rejects a number or a truth value that is not written the one
+// plain way: a whole number in decimal, and true or false. Decoding accepts
+// more and changes it without an error. It cuts the fraction off 90.5, reads
+// 030 as the octal number 24, and reads yes as true. A text field needs no
+// such check, because it receives a scalar exactly as written.
+func checkScalars(n *yaml.Node, t reflect.Type) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	switch {
 	case n.Kind == yaml.DocumentNode && len(n.Content) == 1:
-		return checkWholeNumbers(n.Content[0], t)
-	case n.Kind == yaml.ScalarNode && n.Tag == "!!float" && t.Kind() == reflect.Int:
-		return fmt.Errorf("line %d: %s is not a whole number", n.Line, n.Value)
+		return checkScalars(n.Content[0], t)
+	case n.Kind == yaml.ScalarNode && t.Kind() == reflect.Int && !decimal.MatchString(n.Value):
+		return fmt.Errorf("line %d: %s is not a whole number in decimal", n.Line, n.Value)
+	case n.Kind == yaml.ScalarNode && t.Kind() == reflect.Bool && n.Value != "true" && n.Value != "false":
+		return fmt.Errorf("line %d: write true or false, not %s", n.Line, n.Value)
 	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Struct:
 		fields := map[string]reflect.Type{}
 		for i := range t.NumField() {
@@ -186,7 +191,7 @@ func checkWholeNumbers(n *yaml.Node, t reflect.Type) error {
 			if !ok {
 				continue
 			}
-			if err := checkWholeNumbers(n.Content[i+1], field); err != nil {
+			if err := checkScalars(n.Content[i+1], field); err != nil {
 				return err
 			}
 		}
@@ -195,13 +200,15 @@ func checkWholeNumbers(n *yaml.Node, t reflect.Type) error {
 			if n.Kind == yaml.MappingNode && i%2 == 0 {
 				continue
 			}
-			if err := checkWholeNumbers(c, t.Elem()); err != nil {
+			if err := checkScalars(c, t.Elem()); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
 }
+
+var decimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
 
 func (c *Config) validate() error {
 	var errs []error

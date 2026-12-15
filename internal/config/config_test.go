@@ -79,6 +79,11 @@ func TestParseRejects(t *testing.T) {
 		"empty sections":     {head + "settings: {}\ndns: {}\ncontacts: {}\n", "the file manages nothing"},
 		"fraction":           {head + "settings:\n  devicesKeyDurationDays: 90.8\n", "not a whole number"},
 		"fraction version":   {"version: 1.0\ntailnet: example.com\ndns: {magicDNS: true}\n", "not a whole number"},
+		"octal":              {head + "settings:\n  devicesKeyDurationDays: 030\n", "not a whole number in decimal"},
+		"hexadecimal":        {head + "settings:\n  devicesKeyDurationDays: 0x5A\n", "not a whole number in decimal"},
+		"yes for true":       {head + "settings:\n  devicesApprovalOn: yes\n", "write true or false"},
+		"capital True":       {head + "dns:\n  magicDNS: True\n", "write true or false"},
+		"quoted number":      {head + "settings:\n  devicesKeyDurationDays: \"90\"\n", "cannot unmarshal"},
 		"wrong version":      {"version: 2\ntailnet: example.com\n", "version: must be 1"},
 		"missing tailnet":    {"version: 1\n", "tailnet: must name the tailnet explicitly"},
 		"default tailnet":    {"version: 1\ntailnet: \"-\"\n", "tailnet: must name the tailnet explicitly"},
@@ -90,7 +95,7 @@ func TestParseRejects(t *testing.T) {
 		"binary key":         {head + "services:\n  svc:web: {ports: [\"tcp:443\"]}\n  !!binary c3ZjOndlYg==: {}\n", "keys must be strings"},
 		"numeric key":        {head + "dns:\n  splitDNS:\n    1.5: [\"10.0.0.53\"]\n", "keys must be strings"},
 		"merge key":          {head + "dns:\n  <<: {magicDNS: true}\n", "keys must be strings"},
-		"wrong type":         {head + "settings:\n  httpsEnabled: 3\n", "cannot unmarshal"},
+		"wrong type":         {head + "settings:\n  httpsEnabled: 3\n", "write true or false"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.in))
