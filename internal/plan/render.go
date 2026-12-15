@@ -46,7 +46,10 @@ func line(w *strings.Builder, format string, args ...any) {
 // as they are, escape sequences in them could hide or rewrite lines of the
 // plan that someone is about to approve, and bidirectional or zero-width
 // characters could make a line read differently from what it contains.
-func visible(s string) string {
+func visible(s string) string { return Visible(s) }
+
+// Visible is visible for text outside the plan, such as an error message.
+func Visible(s string) string {
 	if !strings.ContainsFunc(s, isControl) {
 		return s
 	}

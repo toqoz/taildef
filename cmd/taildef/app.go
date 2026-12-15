@@ -78,7 +78,15 @@ type app struct {
 }
 
 // run executes one command and returns the process exit code.
-func (a app) run(ctx context.Context, args []string) int {
+func (a app) run(ctx context.Context, args []string) (code int) {
+	// A panic would end the process with the exit code 2, which for plan
+	// means "there are changes". A bug must not read as that.
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(a.stderr, "error: taildef failed unexpectedly, which is a bug: %v\n%s", r, debug.Stack())
+			code = exitError
+		}
+	}()
 	if len(args) == 0 {
 		fmt.Fprint(a.stderr, usage)
 		return exitError
@@ -122,7 +130,13 @@ func (a app) run(ctx context.Context, args []string) int {
 	case errors.Is(err, errChanges):
 		return exitDiff
 	default:
-		fmt.Fprintf(a.stderr, "error: %s\n", describe(err))
+		// The text can quote the file or the API. Each line is made safe
+		// to print, like the plan.
+		lines := strings.Split(describe(err), "\n")
+		for i, l := range lines {
+			lines[i] = plan.Visible(l)
+		}
+		fmt.Fprintf(a.stderr, "error: %s\n", strings.Join(lines, "\n"))
 		return exitError
 	}
 }
@@ -177,6 +191,8 @@ func (a app) runValidate(ctx context.Context, args []string) error {
 	switch {
 	case cfg.Policy != nil && *remote:
 		result += " Tailscale accepted the policy file."
+	case *remote:
+		result += " The file manages no policy file, so there was nothing for Tailscale to check."
 	case cfg.Policy != nil:
 		result += " The policy file was checked for syntax only; run \"taildef validate --remote\" to have Tailscale check it."
 	}
@@ -300,13 +316,7 @@ func (a app) runApply(ctx context.Context, args []string) error {
 			fmt.Fprintf(&report, "applied  %s\n", r.Target)
 		case plan.Failed:
 			failed = true
-			// An interrupted write may or may not have arrived, like any
-			// other failed write, which the error below says.
-			reason := r.Err.Error()
-			if errors.Is(r.Err, context.Canceled) {
-				reason = "interrupted"
-			}
-			fmt.Fprintf(&report, "FAILED   %s: %s\n", r.Target, reason)
+			fmt.Fprintf(&report, "FAILED   %s: %s\n", r.Target, plan.Visible(r.Err.Error()))
 		case plan.Pending:
 			fmt.Fprintf(&report, "skipped  %s\n", r.Target)
 		}
@@ -315,12 +325,17 @@ func (a app) runApply(ctx context.Context, args []string) error {
 	if failed {
 		return errors.New("apply stopped at the first failure; a failed write may still have taken effect, so run plan to see what is left")
 	}
+	if ctx.Err() != nil {
+		// A started write was finished, so each operation above is either
+		// applied or was never sent.
+		return errors.New("interrupted; the operations marked applied were written and not verified, the ones marked skipped were not sent")
+	}
 
 	// Reading back proves the result instead of trusting the responses.
 	after, err := build(ctx, api, cfg)
 	if errors.Is(err, context.Canceled) {
 		// Not the general "cancelled": by now everything was written.
-		return errors.New("interrupted after the changes above were applied; they were not verified, so run plan to check the result")
+		return errors.New("interrupted; the operations marked applied were written and not verified, the ones marked skipped were not sent")
 	}
 	if err != nil {
 		return fmt.Errorf("applied, but the result could not be verified: %w", err)

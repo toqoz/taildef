@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -173,4 +175,45 @@ func TestUnverifiedContactIsNoted(t *testing.T) {
 	if out := e.wantExit(exitOK, "", "plan", "-f", e.config()); strings.Contains(out, "not verified") {
 		t.Errorf("a contact outside the file is noted:\n%s", out)
 	}
+}
+
+// An interrupt during an apply lets the write that has started finish and
+// starts no other, so that every operation is either applied or not sent.
+func TestInterruptDuringApplyFinishesTheStartedWrite(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.server.BeforeWrite = func(method, path string) { cancel() }
+	var out bytes.Buffer
+	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	code := a.run(ctx, []string{"apply", "--yes", "-f", e.config()})
+	e.server.Settle()
+	if code != exitError {
+		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
+	}
+	wantContains(t, out.String(), "applied  settings", "skipped  dns.magicDNS", "interrupted; the operations marked applied were written")
+	e.wantWrites("PATCH /settings")
+	if e.server.Settings["httpsEnabled"] != false {
+		t.Errorf("the write that had started did not take effect")
+	}
+}
+
+type panickingWriter struct{}
+
+func (panickingWriter) Write([]byte) (int, error) { panic("boom") }
+
+// A panic must not end the process with the exit code that means "the plan
+// has changes".
+func TestPanicIsNotReportedAsChanges(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	var errOut bytes.Buffer
+	a := app{stdin: strings.NewReader(""), stdout: panickingWriter{}, stderr: &errOut, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	if code := a.run(context.Background(), []string{"plan", "-f", e.config()}); code != exitError {
+		t.Errorf("exit %d, want %d", code, exitError)
+	}
+	wantContains(t, errOut.String(), "failed unexpectedly", "boom")
 }

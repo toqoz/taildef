@@ -692,7 +692,7 @@ func TestInterruptAfterTheWritesIsNotReportedAsCancelled(t *testing.T) {
 	if code != exitError {
 		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
 	}
-	wantContains(t, out.String(), "applied  dns.magicDNS", "interrupted after the changes above were applied; they were not verified")
+	wantContains(t, out.String(), "applied  dns.magicDNS", "interrupted; the operations marked applied were written and not verified")
 	if strings.Contains(out.String(), "nothing was changed") {
 		t.Errorf("the apply claims that nothing was changed:\n%s", out.String())
 	}

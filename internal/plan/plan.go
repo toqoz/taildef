@@ -275,7 +275,7 @@ func notes(cfg *config.Config, state State, ops []op) []string {
 		for _, c := range state.PendingContacts {
 			switch {
 			case managed[c.Kind] == nil:
-			case c.Fallback != "":
+			case c.Fallback != "" && c.Fallback != c.Email:
 				out = append(out, fmt.Sprintf("contacts.%s is %s, which is not verified yet; until someone confirms the verification email, Tailscale uses %s", c.Kind, c.Email, c.Fallback))
 			default:
 				out = append(out, fmt.Sprintf("contacts.%s is %s, which is not verified yet; someone has to confirm the verification email", c.Kind, c.Email))

@@ -77,14 +77,23 @@ type Result struct {
 // Execute runs the operations in order and stops at the first failure. It
 // never retries: a failed write is reported, and the next run recomputes
 // what is left from the state the server actually has.
+//
+// When ctx is cancelled, a write that has started is still finished, and
+// the operations after it are not started. Cutting a write short would leave
+// it unknown whether the change arrived. This way every operation is either
+// applied, failed for a reason of its own, or not attempted.
 func (p Plan) Execute(ctx context.Context, api *tsapi.Client) []Result {
 	results := make([]Result, len(p.ops))
 	for i, op := range p.ops {
 		results[i] = Result{Target: op.target()}
 	}
+	uninterrupted := context.WithoutCancel(ctx)
 	for i, op := range p.ops {
+		if ctx.Err() != nil {
+			break
+		}
 		// Each operation sees the ones that this run applied before it.
-		if err := op.apply(ctx, api, p.ops[:i]); err != nil {
+		if err := op.apply(uninterrupted, api, p.ops[:i]); err != nil {
 			results[i].Status, results[i].Err = Failed, err
 			break
 		}
