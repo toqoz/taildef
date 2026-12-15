@@ -261,10 +261,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !decode(&patch) {
 			return
 		}
+		// As the API does: a session timeout below five minutes is
+		// refused, except 0, which turns the timeout off and removes the
+		// setting from what is read.
+		const timeout = "adminConsoleSessionTimeoutMinutes"
+		if n, ok := patch[timeout].(float64); ok && n != 0 && n < 5 {
+			http.Error(w, `{"message":"adminConsoleSessionTimeoutMinutes: cannot be less than 5 minutes"}`, http.StatusBadRequest)
+			return
+		}
 		for k, v := range patch {
 			if v != nil {
 				s.Settings[k] = v
 			}
+		}
+		if n, ok := s.Settings[timeout].(float64); ok && n == 0 {
+			delete(s.Settings, timeout)
 		}
 		reply(w, s.Settings)
 

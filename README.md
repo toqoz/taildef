@@ -193,7 +193,7 @@ If the policy file differs from the stored one, `taildef plan` and `taildef appl
 | `usersApprovalOn` | `true` or `false` | Yes |
 | `usersRoleAllowedToJoinExternalTailnets` | `none`, `admin`, or `member` | Yes |
 | `httpsEnabled` | `true` or `false` | Yes |
-| `adminConsoleSessionTimeoutMinutes` | A number of minutes | Yes |
+| `adminConsoleSessionTimeoutMinutes` | A number of minutes, 5 or more. `0` turns the timeout off. | Yes |
 | `networkFlowLoggingOn` | `true` or `false` | No |
 | `postureIdentityCollectionOn` | `true` or `false` | No |
 | `routeSelection` | A route selection mode, for example `active-passive-failover` | No |

@@ -90,6 +90,32 @@ func TestImportKeepsAMultilineServiceComment(t *testing.T) {
 	e.wantWrites()
 }
 
+// The API leaves the session timeout out of the settings while it is turned
+// off. That state is imported as 0, and 0 turns the timeout off.
+func TestSessionTimeoutTurnedOffRoundTrips(t *testing.T) {
+	e := newEnv(t)
+	delete(e.server.Settings, "adminConsoleSessionTimeoutMinutes")
+	e.wantExit(exitOK, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir, "--sections", "settings")
+	data, err := os.ReadFile(e.config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, string(data), "adminConsoleSessionTimeoutMinutes: 0\n")
+	wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
+	e.wantWrites()
+
+	on := strings.Replace(string(data), "adminConsoleSessionTimeoutMinutes: 0\n", "adminConsoleSessionTimeoutMinutes: 60\n", 1)
+	if err := os.WriteFile(e.config(), []byte(on), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, e.wantExit(exitOK, "yes\n", "apply", "-f", e.config()), "0 -> 60")
+	if err := os.WriteFile(e.config(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantContains(t, e.wantExit(exitOK, "yes\n", "apply", "-f", e.config()), "60 -> 0")
+	wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
+}
+
 // If the API accepted a PUT but the newly declared service is still absent,
 // the deletion of the old service waits.
 func TestPruneWaitsForTheServicesWrittenBefore(t *testing.T) {

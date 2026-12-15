@@ -178,6 +178,11 @@ func (c *Client) Settings(ctx context.Context) (tailnet.Settings, error) {
 	if s.ACLsExternalLink == nil && s.ACLsExternallyManagedOn != nil {
 		s.ACLsExternalLink = new(string)
 	}
+	// The session timeout is left out while it is turned off, and 0 is what
+	// turns it off. devicesKeyDurationDays is read by the same scope.
+	if s.AdminConsoleSessionTimeoutMinutes == nil && s.DevicesKeyDurationDays != nil {
+		s.AdminConsoleSessionTimeoutMinutes = new(int)
+	}
 	return s, nil
 }
 
