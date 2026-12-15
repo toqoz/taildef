@@ -446,32 +446,36 @@ func (c *Config) validate() error {
 	return errors.Join(errs...)
 }
 
+// file and fileService are Config and tailnet.ServiceSpec as Marshal writes
+// them. They differ from those only in the type of a service comment. A test
+// compares the keys and their order.
+type file struct {
+	Version  int                     `yaml:"version"`
+	Tailnet  string                  `yaml:"tailnet"`
+	Prune    []string                `yaml:"prune,omitempty"`
+	Policy   *string                 `yaml:"policy,omitempty"`
+	Settings *tailnet.Settings       `yaml:"settings,omitempty"`
+	DNS      *tailnet.DNS            `yaml:"dns,omitempty"`
+	Contacts *tailnet.Contacts       `yaml:"contacts,omitempty"`
+	Services *map[string]fileService `yaml:"services,omitempty"`
+}
+
+type fileService struct {
+	Ports   *[]string `yaml:"ports,omitempty"`
+	Tags    *[]string `yaml:"tags,omitempty"`
+	Comment any       `yaml:"comment,omitempty"`
+}
+
 // Marshal renders the configuration file content.
 func (c *Config) Marshal() ([]byte, error) {
 	// A service comment is free text. The encoder writes text with a line
 	// break as a block, and it cannot read back a block whose first line
-	// starts with a tab. Such a comment is written as a quoted scalar. The
-	// two types below exist to put that scalar in place; their keys and
-	// order are those of Config and tailnet.ServiceSpec.
-	type service struct {
-		Ports   *[]string `yaml:"ports,omitempty"`
-		Tags    *[]string `yaml:"tags,omitempty"`
-		Comment any       `yaml:"comment,omitempty"`
-	}
-	out := struct {
-		Version  int                 `yaml:"version"`
-		Tailnet  string              `yaml:"tailnet"`
-		Prune    []string            `yaml:"prune,omitempty"`
-		Policy   *string             `yaml:"policy,omitempty"`
-		Settings *tailnet.Settings   `yaml:"settings,omitempty"`
-		DNS      *tailnet.DNS        `yaml:"dns,omitempty"`
-		Contacts *tailnet.Contacts   `yaml:"contacts,omitempty"`
-		Services *map[string]service `yaml:"services,omitempty"`
-	}{c.Version, c.Tailnet, c.Prune, c.Policy, c.Settings, c.DNS, c.Contacts, nil}
+	// starts with a tab. Such a comment is written as a quoted scalar.
+	out := file{c.Version, c.Tailnet, c.Prune, c.Policy, c.Settings, c.DNS, c.Contacts, nil}
 	if c.Services != nil {
-		services := map[string]service{}
+		services := map[string]fileService{}
 		for name, spec := range *c.Services {
-			s := service{Ports: spec.Ports, Tags: spec.Tags}
+			s := fileService{Ports: spec.Ports, Tags: spec.Tags}
 			switch {
 			case spec.Comment == nil:
 			case strings.Contains(*spec.Comment, "\n"):

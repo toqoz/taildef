@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/toqoz/taildef/internal/tailnet"
 )
 
 func TestParseDistinguishesOmittedFromEmpty(t *testing.T) {
@@ -203,5 +206,27 @@ func TestLoadPolicy(t *testing.T) {
 	write("policy.hujson", "{")
 	if _, err := Load(path); err == nil {
 		t.Errorf("invalid HuJSON was accepted")
+	}
+}
+
+// Marshal writes its own copies of two types. A key that is added to the
+// original and not to the copy would be read and never written.
+func TestMarshalWritesEveryKey(t *testing.T) {
+	keys := func(typ reflect.Type) []string {
+		var out []string
+		for i := range typ.NumField() {
+			if tag := typ.Field(i).Tag.Get("yaml"); tag != "-" {
+				out = append(out, tag)
+			}
+		}
+		return out
+	}
+	for _, pair := range [][2]reflect.Type{
+		{reflect.TypeFor[Config](), reflect.TypeFor[file]()},
+		{reflect.TypeFor[tailnet.ServiceSpec](), reflect.TypeFor[fileService]()},
+	} {
+		if want, got := keys(pair[0]), keys(pair[1]); !slices.Equal(got, want) {
+			t.Errorf("%v is written with the keys %q, want %q", pair[0], got, want)
+		}
 	}
 }
