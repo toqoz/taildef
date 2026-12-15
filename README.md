@@ -275,12 +275,13 @@ A missing scope shows in one of two ways:
 
 ## Concurrent changes and failures
 
-taildef has no lock. Two checks limit what a concurrent change can overwrite:
+taildef has no lock. Three checks limit what a concurrent change can overwrite:
 
 - taildef writes the policy file only if the stored policy file is still the version that the plan used. Otherwise the apply fails and overwrites nothing.
 - After you confirm, taildef reads the tailnet again. If the plan would now differ, taildef applies nothing. With `--yes`, taildef applies the plan directly after it computes the plan and does not read the tailnet a second time.
+- taildef writes a service as a whole. Just before the write, it reads the service again. If the service is no longer what the plan read, taildef does not write it, and the apply fails.
 
-The other sections have no conditional write. Two applies that run at the same time can therefore interleave their writes.
+The sections other than the policy file have no conditional write. The checks above shorten the time in which a concurrent change can be lost, but they do not remove it. Two applies that run at the same time can therefore interleave their writes.
 
 The API has no transactions. taildef runs the operations in a fixed order and stops at the first failure. The order is the policy file, settings, DNS, contacts, and then services. The policy file goes first because a service can use a tag that the policy file defines. taildef reports the operations that it applied, the operation that failed, and the operations that it skipped. taildef never retries a write. The next `taildef apply` computes the remaining changes from the current state of the tailnet.
 
