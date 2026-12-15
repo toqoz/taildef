@@ -47,8 +47,16 @@ type App struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
-	// NewAPI returns a client bound to the named tailnet.
-	NewAPI func(tailnet string) (*tsapi.Client, error)
+	// API holds the API server and the credentials. The commands fill in
+	// the tailnet, which the configuration file or a flag names.
+	API tsapi.Options
+}
+
+// client returns an API client bound to the named tailnet.
+func (a App) client(name string) (*tsapi.Client, error) {
+	opts := a.API
+	opts.Tailnet = name
+	return tsapi.New(opts)
 }
 
 // Run executes one command and returns the process exit code.
@@ -127,7 +135,7 @@ func (a App) runValidate(ctx context.Context, args []string) (int, error) {
 		return ExitError, err
 	}
 	if *remote && cfg.Policy != nil {
-		api, err := a.NewAPI(cfg.Tailnet)
+		api, err := a.client(cfg.Tailnet)
 		if err != nil {
 			return ExitError, err
 		}
@@ -147,7 +155,7 @@ func (a App) prepare(ctx context.Context, file string) (*config.Config, *tsapi.C
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}
-	api, err := a.NewAPI(cfg.Tailnet)
+	api, err := a.client(cfg.Tailnet)
 	if err != nil {
 		return nil, nil, plan.Plan{}, err
 	}

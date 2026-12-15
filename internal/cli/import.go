@@ -52,7 +52,7 @@ func (a App) runImport(ctx context.Context, args []string) (int, error) {
 		}
 	}
 
-	api, err := a.NewAPI(*name)
+	api, err := a.client(*name)
 	if err != nil {
 		return ExitError, err
 	}
