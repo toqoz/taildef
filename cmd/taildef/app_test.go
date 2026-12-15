@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"io"
 	"net/http"
 	"os"
@@ -444,6 +445,52 @@ func TestSectionsWithoutKeysAreNotRead(t *testing.T) {
 	// Credentials that may read only DNS are enough for this file.
 	e.server.Fail = map[string]int{"GET /settings": 403, "GET /contacts": 403}
 	e.wantExit(exitOK, "", "plan", "-f", e.config())
+}
+
+var update = flag.Bool("update", false, "rewrite the golden files instead of comparing with them")
+
+// TestPlanGolden fixes the whole text of a plan that contains every kind of
+// operation. The plan is what a person approves, so a change to any line of
+// it should show up in review. Run "go test ./cmd/taildef -update" to accept
+// a change.
+func TestPlanGolden(t *testing.T) {
+	e := newEnv(t)
+	e.server.Services["svc:old"] = faketailscale.Service{Name: "svc:old", Ports: []string{"tcp:22"}, Comment: "retired"}
+	e.server.SplitDNS["old.example.com"] = []string{"10.0.9.53"}
+	e.importAll()
+
+	e.edit("policy.hujson", "// Everyone can reach everything.", "// Only admins can reach everything.")
+	e.edit("policy.hujson", `"src": ["*"]`, `"src": ["autogroup:admin"]`)
+	e.edit("tailnet.yaml", "devicesKeyDurationDays: 180", "devicesKeyDurationDays: 90")
+	e.edit("tailnet.yaml", `aclsExternalLink: ""`, "aclsExternalLink: https://example.com/policy")
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	e.edit("tailnet.yaml", "- 1.1.1.1", "- 1.1.1.1\n    - 9.9.9.9")
+	e.edit("tailnet.yaml", "searchPaths: []", "searchPaths:\n    - corp.example.com")
+	e.edit("tailnet.yaml", "corp.example.com:\n      - 10.0.0.53", "corp.example.com:\n      - 10.0.0.54\n    new.example.com:\n      - 10.0.1.53")
+	e.edit("tailnet.yaml", "    old.example.com:\n      - 10.0.9.53\n", "")
+	e.edit("tailnet.yaml", "support: support@example.com", "support: help@example.com")
+	e.edit("tailnet.yaml", "  svc:old:\n    ports:\n      - tcp:22\n    tags: []\n    comment: retired\n", "  svc:db:\n    ports:\n      - tcp:5432\n    comment: primary\n")
+	e.edit("tailnet.yaml", "      - tcp:443\n", "      - tcp:443\n      - tcp:80\n")
+	e.edit("tailnet.yaml", "services:", "prune: [services, splitDNS]\nservices:")
+
+	got := e.wantExit(exitDiff, "", "plan", "-f", e.config())
+	golden := filepath.Join("testdata", "plan.golden")
+	if *update {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("the plan differs from %s; if the change is intended, run the test with -update\n--- got\n%s\n--- want\n%s", golden, got, want)
+	}
 }
 
 func TestServices(t *testing.T) {

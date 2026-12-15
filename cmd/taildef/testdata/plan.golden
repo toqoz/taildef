@@ -1,0 +1,40 @@
+Tailnet: example.com
+
+~ policy
+    @@ -2 +2 @@
+      {
+      	"tagOwners": {"tag:web": ["autogroup:admin"]},
+      	"grants": [
+    - 		// Everyone can reach everything.
+    - 		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+    + 		// Only admins can reach everything.
+    + 		{"src": ["autogroup:admin"], "dst": ["*"], "ip": ["*"]},
+      	],
+      }
+~ settings
+    aclsExternalLink: "" -> "https://example.com/policy"
+    devicesKeyDurationDays: 180 -> 90
+~ dns.nameservers
+    ["1.1.1.1"] -> ["1.1.1.1","9.9.9.9"]
+~ dns.magicDNS
+    true -> false
+~ dns.searchPaths
+    [] -> ["corp.example.com"]
+~ dns.splitDNS
+    ~ corp.example.com: ["10.0.0.53"] -> ["10.0.0.54"]
+    + new.example.com: ["10.0.1.53"]
+    - old.example.com: ["10.0.9.53"] (not declared)
+~ contacts.support
+    "support@example.com" -> "help@example.com"
++ services["svc:db"]
+    ports: ["tcp:5432"]
+    tags: []
+    comment: "primary"
+~ services["svc:web"]
+    ports: ["tcp:443"] -> ["tcp:443","tcp:80"]
+- services["svc:old"] (not declared)
+    ports: ["tcp:22"]
+    tags: []
+    comment: "retired"
+
+13 change(s) to apply.
