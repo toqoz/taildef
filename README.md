@@ -45,7 +45,7 @@ Devices are the main reason for the rule about IDs. Devices join and leave a tai
 
 ## Install
 
-Install with Go 1.26 or later.
+Install with Go 1.26 or later. taildef is tested on Linux and macOS. It is not tested on Windows.
 
 ```sh
 go install github.com/toqoz/taildef/cmd/taildef@latest
@@ -175,7 +175,7 @@ taildef rejects a name in `prune` if the file does not contain that map. To dele
 
 `policy` is the path of the policy file. taildef resolves a relative path against the directory of the configuration file.
 
-taildef manages the whole policy file and sends it as written, comments included. Tailscale stores the file in the standard HuJSON format, so taildef compares both sides in that format. taildef ignores a difference in whitespace, in line breaks, or in a trailing comma. A difference in a comment is a change. The plan shows the diff in the standard format.
+taildef manages the whole policy file and sends it as written, comments included. Tailscale stores the file in the standard HuJSON format, so taildef compares both sides in that format. taildef ignores a difference in whitespace, in line breaks, or in a trailing comma. A difference in a comment is a change, except for what the standard format drops, such as spaces at the end of a comment line. The plan shows the diff in the standard format.
 
 taildef does not plan a change to a stored policy file that it cannot read. If the API returns an empty or incomplete policy file, the command fails.
 
@@ -301,7 +301,7 @@ taildef has no lock. Three checks limit what a concurrent change can overwrite:
 
 The sections other than the policy file have no conditional write. The checks above shorten the time in which a concurrent change can be lost, but they do not remove it. Two applies that run at the same time can therefore interleave their writes.
 
-The API has no transactions. taildef runs the operations in a fixed order and stops at the first failure. The order is the policy file, settings, DNS, contacts, and then services. The policy file goes first because a service can use a tag that the policy file defines. taildef reports the operations that it applied, the operation that failed, and the operations that it skipped. taildef never retries a write. The next `taildef apply` computes the remaining changes from the current state of the tailnet.
+The API has no transactions. taildef runs the operations in a fixed order and stops at the first failure. The order is the policy file, settings, DNS, contacts, and then services. The policy file goes first because a service can use a tag that the policy file defines. taildef reports the operations that it applied, the operation that failed, and the operations that it skipped. taildef never retries a write. If you interrupt an apply, taildef finishes the write that it has started and starts no other one, so each operation is either applied or not sent. The next `taildef apply` computes the remaining changes from the current state of the tailnet.
 
 ## Not supported
 
