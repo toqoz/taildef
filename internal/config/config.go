@@ -83,6 +83,38 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// tabLine returns the line whose indentation holds the tab that made the
+// parser fail with msg, or 0 if the failure is not about a tab. The parser has
+// several messages for a tab, none of which says what to fix. One names the
+// line of the tab and carries no line number on line 1. The others name the
+// last line the parser accepted, so the tab is on a line after that one. A tab
+// that the parser did not complain about is never reported: tabs are valid
+// inside a flow collection and between a key and its value.
+func tabLine(data []byte, msg string) int {
+	n := 1
+	if m := yamlErrorLine.FindStringSubmatch(msg); m != nil {
+		n, _ = strconv.Atoi(m[1])
+	}
+	var last int
+	lines := strings.Split(string(data), "\n")
+	switch {
+	case strings.Contains(msg, "found character that cannot start any token"):
+		last = n
+	case strings.Contains(msg, "found a tab character that violates indentation"),
+		strings.Contains(msg, "found a tab character where an indentation space is expected"):
+		last = len(lines)
+	default:
+		return 0
+	}
+	for i := n; i >= 1 && i <= last && i <= len(lines); i++ {
+		l := lines[i-1]
+		if indent := l[:len(l)-len(strings.TrimLeft(l, " \t"))]; strings.Contains(indent, "\t") {
+			return i
+		}
+	}
+	return 0
+}
+
 // Parse decodes and validates the content of a configuration file. It does
 // not read the policy file.
 func Parse(data []byte) (*Config, error) {
@@ -90,17 +122,8 @@ func Parse(data []byte) (*Config, error) {
 	// written are rejected on the syntax tree, before decoding.
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		// The parser reports a tab as a character that cannot start a
-		// token, which does not say what to fix. Only the line the parser
-		// stopped at is looked at: a tab elsewhere is not this error.
-		if m := yamlErrorLine.FindStringSubmatch(err.Error()); m != nil {
-			n, _ := strconv.Atoi(m[1])
-			if lines := strings.Split(string(data), "\n"); n >= 1 && n <= len(lines) {
-				l := lines[n-1]
-				if indent := l[:len(l)-len(strings.TrimLeft(l, " \t"))]; strings.Contains(indent, "\t") && strings.TrimSpace(l) != "" {
-					return nil, fmt.Errorf("line %d: indent with spaces, not with tabs", n)
-				}
-			}
+		if n := tabLine(data, err.Error()); n > 0 {
+			return nil, fmt.Errorf("line %d: indent with spaces, not with tabs", n)
 		}
 		return nil, err
 	}
@@ -358,8 +381,10 @@ func (c *Config) validate() error {
 	if s := c.Settings; s != nil && s.DevicesKeyDurationDays != nil && *s.DevicesKeyDurationDays < 1 {
 		fail("settings.devicesKeyDurationDays: must be at least 1")
 	}
-	if s := c.Settings; s != nil && s.AdminConsoleSessionTimeoutMinutes != nil && *s.AdminConsoleSessionTimeoutMinutes < 1 {
-		fail("settings.adminConsoleSessionTimeoutMinutes: must be at least 1")
+	if s := c.Settings; s != nil && s.AdminConsoleSessionTimeoutMinutes != nil {
+		if n := *s.AdminConsoleSessionTimeoutMinutes; n != 0 && n < 5 {
+			fail("settings.adminConsoleSessionTimeoutMinutes: must be 0, which turns the timeout off, or at least 5")
+		}
 	}
 	if d := c.DNS; d != nil {
 		checkList := func(name string, list *[]string) {
