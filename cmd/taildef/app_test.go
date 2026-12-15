@@ -272,10 +272,12 @@ func TestPlanShowsControlCharactersEscaped(t *testing.T) {
 	// An escape sequence that would erase the line before it on a terminal.
 	// After it, a character that reverses the display order of what follows,
 	// and a zero-width space.
-	e.edit("policy.hujson", "// Example policy.", "// Example policy.\x1b[1A\x1b[2K\u202e\u200b")
+	// Last, a format character above U+FFFF followed by a digit: its escape
+	// must not read as a shorter escape and that digit.
+	e.edit("policy.hujson", "// Example policy.", "// Example policy.\x1b[1A\x1b[2K\u202e\u200b\U000e00677")
 	out := e.wantExit(exitDiff, "", "plan", "-f", e.config())
-	wantContains(t, out, `\u001b[1A\u001b[2K\u202e\u200b`)
-	if strings.ContainsAny(out, "\x1b\u202e\u200b") {
+	wantContains(t, out, `\u001b[1A\u001b[2K\u202e\u200b\U000e00677`)
+	if strings.ContainsAny(out, "\x1b\u202e\u200b\U000e0067") {
 		t.Errorf("the plan contains a raw control or format character:\n%q", out)
 	}
 }

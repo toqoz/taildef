@@ -43,10 +43,15 @@ func visible(s string) string {
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if isControl(r) {
-			fmt.Fprintf(&b, `\u%04x`, r)
-		} else {
+		switch {
+		case !isControl(r):
 			b.WriteRune(r)
+		case r > 0xffff:
+			// Eight digits, so that the escape cannot be read as a
+			// four-digit one followed by a digit.
+			fmt.Fprintf(&b, `\U%08x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
 		}
 	}
 	return b.String()
