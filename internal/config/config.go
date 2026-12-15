@@ -110,6 +110,18 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New("the file must contain exactly one YAML document")
 	}
+	// A section without keys manages nothing. It is dropped, so that it is
+	// not read either: reading it would need a scope the file has no use
+	// for.
+	if cfg.Settings != nil && *cfg.Settings == (tailnet.Settings{}) {
+		cfg.Settings = nil
+	}
+	if cfg.DNS != nil && *cfg.DNS == (tailnet.DNS{}) {
+		cfg.DNS = nil
+	}
+	if cfg.Contacts != nil && *cfg.Contacts == (tailnet.Contacts{}) {
+		cfg.Contacts = nil
+	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -201,13 +213,10 @@ func (c *Config) validate() error {
 	if err := tailnet.CheckName(c.Tailnet); err != nil {
 		fail("tailnet: %v", err)
 	}
-	// Without a managed key nothing is compared, and for dns nothing is even
-	// read, so a wrong tailnet name would go unnoticed and every plan would
-	// report a match. A section without keys counts as absent here.
-	if c.Policy == nil && c.Services == nil &&
-		(c.Settings == nil || *c.Settings == tailnet.Settings{}) &&
-		(c.DNS == nil || *c.DNS == tailnet.DNS{}) &&
-		(c.Contacts == nil || *c.Contacts == tailnet.Contacts{}) {
+	// Without a section nothing is read, so not even a wrong tailnet name
+	// would be noticed, and every plan would report a match. Sections
+	// without keys were dropped before.
+	if c.Policy == nil && c.Settings == nil && c.DNS == nil && c.Contacts == nil && c.Services == nil {
 		fail("the file manages nothing: add at least one of policy, settings, dns, contacts, services")
 	}
 	for i, name := range c.Prune {

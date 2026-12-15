@@ -445,6 +445,16 @@ func TestOmittedKeysAreNotManaged(t *testing.T) {
 	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
 }
 
+func TestSectionsWithoutKeysAreNotRead(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(e.config(), []byte("version: 1\ntailnet: example.com\ndns:\n  magicDNS: true\nsettings: {}\ncontacts: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Credentials that may read only DNS are enough for this file.
+	e.server.Fail = map[string]int{"GET /settings": 403, "GET /contacts": 403}
+	e.wantExit(cli.ExitOK, "", "plan", "-f", e.config())
+}
+
 func TestServices(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()
