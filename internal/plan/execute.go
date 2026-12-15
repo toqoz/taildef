@@ -2,9 +2,13 @@ package plan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 
 	"github.com/toqoz/taildef/internal/config"
+	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
@@ -117,9 +121,36 @@ func (o contactUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 }
 
 func (o servicePut) apply(ctx context.Context, api *tsapi.Client) error {
+	if err := serviceUnchanged(ctx, api, o.New.Name, o.Old); err != nil {
+		return err
+	}
 	return api.PutService(ctx, o.New)
 }
 
 func (o serviceDelete) apply(ctx context.Context, api *tsapi.Client) error {
+	if err := serviceUnchanged(ctx, api, o.Old.Name, &o.Old); err != nil {
+		return err
+	}
 	return api.DeleteService(ctx, o.Old.Name)
+}
+
+// serviceUnchanged reports an error if the named service is no longer what
+// the plan read, where nil means that it did not exist. A service is written
+// as a whole, so a write based on an old read would undo what someone changed
+// in the meantime, in keys the file does not even manage. The API has no
+// conditional write for services. Reading again just before the write does
+// not close that gap, but it shrinks it from the whole apply to one request.
+func serviceUnchanged(ctx context.Context, api *tsapi.Client, name string, old *tailnet.Service) error {
+	list, err := api.Services(ctx)
+	if err != nil {
+		return fmt.Errorf("read services before the write: %w", err)
+	}
+	var current *tailnet.Service
+	if i := slices.IndexFunc(list, func(s tailnet.Service) bool { return s.Name == name }); i >= 0 {
+		current = &list[i]
+	}
+	if !reflect.DeepEqual(current, old) {
+		return errors.New("the service changed since the plan was computed; it was not written")
+	}
+	return nil
 }

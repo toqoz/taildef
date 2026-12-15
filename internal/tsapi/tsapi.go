@@ -378,7 +378,8 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 		return nil, err
 	}
 	out := make([]tailnet.Service, 0, len(list))
-	// By name, so that the result does not depend on the order of the list.
+	// By name, so that the result does not depend on the order of the list,
+	// and so that two entries with one name end up next to each other.
 	slices.SortFunc(list, func(a, b map[string]json.RawMessage) int {
 		return bytes.Compare(a["name"], b["name"])
 	})
@@ -394,18 +395,47 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 			}
 			delete(object, key)
 		}
+		// A list that cannot be told apart by name is not a state to plan
+		// writes from.
+		if s.Name == "" {
+			return nil, errors.New("the API returned a service without a name")
+		}
+		if len(out) > 0 && out[len(out)-1].Name == s.Name {
+			return nil, fmt.Errorf("the API returned the service %q twice", s.Name)
+		}
+		// From here on, one service has one representation, whatever form
+		// the API gave it. Two reads of an unchanged service are then equal,
+		// which apply relies on, and an import of the same tailnet always
+		// writes the same file. Ports and tags are sets, so they are sorted,
+		// and a missing list is an empty one.
+		s.Ports, s.Tags = nonNil(s.Ports), nonNil(s.Tags)
+		slices.Sort(s.Ports)
+		slices.Sort(s.Tags)
+		for key, value := range object {
+			canonical, err := canonicalJSON(value)
+			if err != nil {
+				return nil, fmt.Errorf("service field %q: %w", key, err)
+			}
+			object[key] = canonical
+		}
 		if len(object) > 0 {
 			s.Other = object
 		}
-		// Ports and tags are sets, and the API does not preserve their
-		// order. Sorted, two reads of an unchanged service are equal, which
-		// apply relies on after the prompt, and an import of the same
-		// tailnet always writes the same file.
-		slices.Sort(s.Ports)
-		slices.Sort(s.Tags)
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// canonicalJSON returns the value with object keys sorted and without
+// insignificant whitespace. Numbers keep the digits they were written with.
+func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
 }
 
 // PutService creates the service, or replaces the one with the same name. It

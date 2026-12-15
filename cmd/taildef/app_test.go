@@ -551,6 +551,34 @@ func TestApplyConvergesAfterALostResponse(t *testing.T) {
 	}
 }
 
+func TestServiceChangedDuringApplyIsNotOverwritten(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "httpsEnabled: true", "httpsEnabled: false")
+	e.edit("tailnet.yaml", `comment: ""`, "comment: front door")
+	// While the settings are written, someone retags the service. The file
+	// manages its tags, but the same holds for a key it does not manage:
+	// the service is written whole.
+	e.server.BeforeWrite = func(method, path string) {
+		if path == "/settings" {
+			web := e.server.Services["svc:web"]
+			web.Tags = []string{"tag:web", "tag:edge"}
+			e.server.Services["svc:web"] = web
+		}
+	}
+	out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
+	wantContains(t, out, "applied  settings", `FAILED   services["svc:web"]: the service changed since the plan was computed`)
+	e.wantWrites("PATCH /settings")
+}
+
+func TestServiceListThatCannotBeTrustedStopsThePlan(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.server.Services["svc:"] = faketailscale.Service{Ports: []string{"tcp:1"}}
+	out := e.wantExit(exitError, "", "plan", "-f", e.config())
+	wantContains(t, out, "the API returned a service without a name")
+}
+
 func TestImportDoesNotDependOnTheOrderTheAPIAnswersIn(t *testing.T) {
 	first, second := newEnv(t), newEnv(t)
 	for _, e := range []*env{first, second} {
