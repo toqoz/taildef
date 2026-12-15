@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -389,11 +390,6 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 		return nil, err
 	}
 	out := make([]tailnet.Service, 0, len(list))
-	// By name, so that the result does not depend on the order of the list,
-	// and so that two entries with one name end up next to each other.
-	slices.SortFunc(list, func(a, b map[string]json.RawMessage) int {
-		return bytes.Compare(a["name"], b["name"])
-	})
 	for _, object := range list {
 		var s tailnet.Service
 		for key, field := range map[string]any{"name": &s.Name, "comment": &s.Comment, "ports": &s.Ports, "tags": &s.Tags} {
@@ -406,22 +402,13 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 			}
 			delete(object, key)
 		}
-		// A list that cannot be told apart by name is not a state to plan
-		// writes from.
-		if s.Name == "" {
-			return nil, errors.New("the API returned a service without a name")
-		}
-		if len(out) > 0 && out[len(out)-1].Name == s.Name {
-			return nil, fmt.Errorf("the API returned the service %q twice", s.Name)
-		}
 		// From here on, one service has one representation, whatever form
 		// the API gave it. Two reads of an unchanged service are then equal,
 		// which apply relies on, and an import of the same tailnet always
-		// writes the same file. Ports and tags are sets, so they are sorted,
-		// and a missing list is an empty one.
-		s.Ports, s.Tags = nonNil(s.Ports), nonNil(s.Tags)
-		slices.Sort(s.Ports)
-		slices.Sort(s.Tags)
+		// writes the same file. Ports and tags are sets: a missing list is
+		// an empty one, the order does not count, and neither does an entry
+		// that is listed twice.
+		s.Ports, s.Tags = set(s.Ports), set(s.Tags)
 		for key, value := range object {
 			canonical, err := canonicalJSON(value)
 			if err != nil {
@@ -434,7 +421,27 @@ func (c *Client) Services(ctx context.Context) ([]tailnet.Service, error) {
 		}
 		out = append(out, s)
 	}
+	// By name, so that the result does not depend on the order of the list.
+	// A list that cannot be told apart by name is not a state to plan writes
+	// from.
+	slices.SortFunc(out, func(a, b tailnet.Service) int { return strings.Compare(a.Name, b.Name) })
+	for i, s := range out {
+		if s.Name == "" {
+			return nil, errors.New("the API returned a service without a name")
+		}
+		if i > 0 && out[i-1].Name == s.Name {
+			return nil, fmt.Errorf("the API returned the service %q twice", s.Name)
+		}
+	}
 	return out, nil
+}
+
+// set returns the distinct entries of list in sorted order. It never returns
+// nil.
+func set(list []string) []string {
+	list = slices.Clone(nonNil(list))
+	slices.Sort(list)
+	return slices.Compact(list)
 }
 
 // canonicalJSON returns the value with object keys sorted and without

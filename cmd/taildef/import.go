@@ -200,7 +200,9 @@ func writeNew(path string, data []byte) error {
 		err = cerr
 	}
 	if err != nil {
-		os.Remove(path)
+		if removeErr := os.Remove(path); removeErr != nil {
+			err = errors.Join(err, fmt.Errorf("%s was left behind incomplete: %w", path, removeErr))
+		}
 	}
 	return err
 }
