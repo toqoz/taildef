@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
@@ -159,5 +163,165 @@ func TestWorkloadIdentityExchangesTheIDToken(t *testing.T) {
 	}
 	if authorized != "Bearer exchanged-token" {
 		t.Errorf("the request carried %q", authorized)
+	}
+}
+
+// A read that the server refuses for the moment is sent again, with each kind
+// of credentials. A write and a token request are sent once.
+func TestTemporaryFailuresOfReadsAreRetried(t *testing.T) {
+	defer tsapi.SetRetryWait(time.Millisecond)()
+	part := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	idToken := part(map[string]string{"alg": "none"}) + "." + part(map[string]any{"exp": time.Now().Add(time.Hour).Unix()}) + ".sig"
+
+	for name, opts := range map[string]tsapi.Options{
+		"API key":           {APIKey: "key"},
+		"OAuth":             {OAuthClientID: "id", OAuthClientSecret: "secret"},
+		"workload identity": {OAuthClientID: "id", IDToken: idToken},
+	} {
+		for _, status := range []int{429, 502, 503, 504} {
+			t.Run(fmt.Sprintf("%s %d", name, status), func(t *testing.T) {
+				var mu sync.Mutex
+				seen := map[string]int{}
+				fail := map[string]int{"GET /api/v2/tailnet/example.com/settings": 2, "GET /api/v2/tailnet/example.com/dns/split-dns": 2}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					key := r.Method + " " + r.URL.Path
+					seen[key]++
+					w.Header().Set("Content-Type", "application/json")
+					switch {
+					case strings.HasPrefix(r.URL.Path, "/api/v2/oauth/"):
+						// Only the exchange of an ID token is made to fail. The
+						// OAuth library sends a failed request for a client
+						// secret a second time by itself, in another form.
+						if seen[key] == 1 && r.URL.Path == "/api/v2/oauth/token-exchange" {
+							w.WriteHeader(status)
+							return
+						}
+						w.Write([]byte(`{"access_token": "t", "token_type": "Bearer", "expires_in": 3600}`))
+					case seen[key] <= fail[key] || r.Method != http.MethodGet:
+						w.WriteHeader(status)
+						w.Write([]byte(`{"message": "busy"}`))
+					default:
+						w.Write([]byte(`{}`))
+					}
+				}))
+				defer server.Close()
+				opts.BaseURL = server.URL
+				ctx := context.Background()
+
+				api, err := tsapi.New(ctx, "example.com", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = api.Settings(ctx)
+				if opts.IDToken != "" {
+					// The first token request failed and was not sent again.
+					if err == nil {
+						t.Fatal("a token request was retried")
+					}
+					_, err = api.Settings(ctx)
+				}
+				if err != nil {
+					t.Fatalf("read through do: %v", err)
+				}
+				if _, err := api.ReadDNS(ctx, tailnet.DNS{SplitDNS: &map[string][]string{}}); err != nil {
+					t.Fatalf("read through the client library: %v", err)
+				}
+				if err := api.UpdateSettings(ctx, tailnet.Settings{}); err == nil {
+					t.Fatal("the write succeeded")
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				for key, want := range map[string]int{
+					"GET /api/v2/tailnet/example.com/settings":      3,
+					"GET /api/v2/tailnet/example.com/dns/split-dns": 3,
+					"PATCH /api/v2/tailnet/example.com/settings":    1,
+				} {
+					if seen[key] != want {
+						t.Errorf("%s was sent %d time(s), want %d", key, seen[key], want)
+					}
+				}
+				if n := seen["POST /api/v2/oauth/token-exchange"]; opts.IDToken != "" && n != 2 {
+					t.Errorf("the ID token was exchanged %d time(s), want 2", n)
+				}
+				if n := seen["POST /api/v2/oauth/token"]; opts.OAuthClientSecret != "" && n != 1 {
+					t.Errorf("the access token was requested %d time(s), want 1", n)
+				}
+			})
+		}
+	}
+}
+
+// A read that keeps failing is given up after three attempts, with the
+// server's answer as the error. Other failures are not retried.
+func TestRetriesOfReadsEnd(t *testing.T) {
+	defer tsapi.SetRetryWait(time.Millisecond)()
+	for _, tc := range []struct {
+		status int
+		header string
+		want   int
+	}{
+		{503, "", 3},
+		{429, "0", 3},
+		{429, "3600", 1},
+		{429, "soon", 1},
+		{500, "", 1},
+		{403, "", 1},
+		{404, "", 1},
+	} {
+		t.Run(fmt.Sprintf("%d %q", tc.status, tc.header), func(t *testing.T) {
+			var sent atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent.Add(1)
+				if tc.header != "" {
+					w.Header().Set("Retry-After", tc.header)
+				}
+				w.WriteHeader(tc.status)
+				w.Write([]byte(`{"message": "the reason"}`))
+			}))
+			defer server.Close()
+			api, err := tsapi.New(context.Background(), "example.com", tsapi.Options{BaseURL: server.URL, APIKey: "key"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			_, err = api.Settings(context.Background())
+			if err == nil || !strings.Contains(err.Error(), "the reason") {
+				t.Errorf("error = %v", err)
+			}
+			// A wait that cannot fit into the timeout is not started.
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("the read ended after %v", d)
+			}
+			if n := int(sent.Load()); n != tc.want {
+				t.Errorf("sent %d time(s), want %d", n, tc.want)
+			}
+		})
+	}
+}
+
+// A wait for the next attempt ends when the caller gives up.
+func TestCancellingEndsTheWaitForARetry(t *testing.T) {
+	defer tsapi.SetRetryWait(time.Hour)()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	api, err := tsapi.New(context.Background(), "example.com", tsapi.Options{BaseURL: server.URL, APIKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := api.Settings(ctx); err == nil {
+		t.Fatal("the read succeeded")
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("the read ended after %v", d)
 	}
 }

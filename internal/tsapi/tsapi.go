@@ -57,7 +57,9 @@ func New(ctx context.Context, name string, opts Options) (*Client, error) {
 		}
 		base = u
 	}
-	httpClient := &http.Client{Timeout: time.Minute}
+	// The retry is the innermost layer, below the credentials: each attempt
+	// then carries the token that is valid at that moment.
+	httpClient := &http.Client{Timeout: time.Minute, Transport: retryReads{http.DefaultTransport}}
 
 	methods := 0
 	for _, set := range []bool{opts.APIKey != "", opts.OAuthClientSecret != "", opts.IDToken != ""} {
