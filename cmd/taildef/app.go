@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"reflect"
 	"runtime/debug"
 	"strings"
 
@@ -229,23 +228,23 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 		if err != nil {
 			return exitError, err
 		}
-		if !reflect.DeepEqual(latest, p) {
+		if !latest.Equal(p) {
 			return exitError, errors.New("the tailnet changed since the plan was shown; nothing was applied, run apply again")
 		}
 	}
 
-	results := plan.Execute(ctx, api, p.Ops)
+	results := p.Execute(ctx, api)
 	var report strings.Builder
 	failed := false
 	for _, r := range results {
 		switch r.Status {
 		case plan.Done:
-			fmt.Fprintf(&report, "applied  %s\n", r.Op.Target())
+			fmt.Fprintf(&report, "applied  %s\n", r.Target)
 		case plan.Failed:
 			failed = true
-			fmt.Fprintf(&report, "FAILED   %s: %v\n", r.Op.Target(), r.Err)
+			fmt.Fprintf(&report, "FAILED   %s: %v\n", r.Target, r.Err)
 		case plan.Pending:
-			fmt.Fprintf(&report, "skipped  %s\n", r.Op.Target())
+			fmt.Fprintf(&report, "skipped  %s\n", r.Target)
 		}
 	}
 	a.report("\n" + report.String())
@@ -259,7 +258,7 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 		return exitError, fmt.Errorf("applied, but the result could not be verified: %w", err)
 	}
 	if !after.Empty() {
-		a.report("\nStill different after apply:\n" + plan.Render(after))
+		a.report("\nStill different after apply:\n" + after.Render())
 		return exitError, errors.New("the tailnet does not match the configuration after apply")
 	}
 	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", p.Changes()))
@@ -281,7 +280,7 @@ func (a app) report(text string) {
 func (a app) show(cfg *config.Config, p plan.Plan, prompt string) error {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "Tailnet: %s\n\n", cfg.Tailnet)
-	buf.WriteString(plan.Render(p))
+	buf.WriteString(p.Render())
 	buf.WriteString(prompt)
 	if _, err := a.stdout.Write(buf.Bytes()); err != nil {
 		return fmt.Errorf("the plan could not be written: %w", err)

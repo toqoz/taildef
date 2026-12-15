@@ -64,7 +64,8 @@ const (
 
 // Result is the outcome of one operation of a plan.
 type Result struct {
-	Op     Op
+	// Target names what the operation changes.
+	Target string
 	Status Status
 	Err    error
 }
@@ -72,12 +73,12 @@ type Result struct {
 // Execute runs the operations in order and stops at the first failure. It
 // never retries: a failed write is reported, and the next run recomputes
 // what is left from the state the server actually has.
-func Execute(ctx context.Context, api *tsapi.Client, ops []Op) []Result {
-	results := make([]Result, len(ops))
-	for i, op := range ops {
-		results[i] = Result{Op: op}
+func (p Plan) Execute(ctx context.Context, api *tsapi.Client) []Result {
+	results := make([]Result, len(p.ops))
+	for i, op := range p.ops {
+		results[i] = Result{Target: op.target()}
 	}
-	for i, op := range ops {
+	for i, op := range p.ops {
 		if err := op.apply(ctx, api); err != nil {
 			results[i].Status, results[i].Err = Failed, err
 			break
@@ -87,38 +88,38 @@ func Execute(ctx context.Context, api *tsapi.Client, ops []Op) []Result {
 	return results
 }
 
-func (o PolicyUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o policyUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.SetPolicy(ctx, o.New, o.ETag)
 }
 
-func (o SettingsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o settingsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.UpdateSettings(ctx, o.Patch)
 }
 
-func (o MagicDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o magicDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.SetMagicDNS(ctx, o.New)
 }
 
-func (o NameserversUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o nameserversUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.SetNameservers(ctx, o.New)
 }
 
-func (o SearchPathsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o searchPathsUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.SetSearchPaths(ctx, o.New)
 }
 
-func (o SplitDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o splitDNSUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.UpdateSplitDNS(ctx, o.Patch)
 }
 
-func (o ContactUpdate) apply(ctx context.Context, api *tsapi.Client) error {
+func (o contactUpdate) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.SetContact(ctx, o.Kind, o.New)
 }
 
-func (o ServicePut) apply(ctx context.Context, api *tsapi.Client) error {
+func (o servicePut) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.PutService(ctx, o.New)
 }
 
-func (o ServiceDelete) apply(ctx context.Context, api *tsapi.Client) error {
+func (o serviceDelete) apply(ctx context.Context, api *tsapi.Client) error {
 	return api.DeleteService(ctx, o.Old.Name)
 }

@@ -27,12 +27,12 @@ func TestBuildSettingsPatchesOnlyChangedManagedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Op{SettingsUpdate{
+	want := []op{settingsUpdate{
 		Patch:   tailnet.Settings{DevicesKeyDurationDays: new(90)},
-		Changes: []FieldChange{{Name: "devicesKeyDurationDays", Old: "180", New: "90"}},
+		Changes: []fieldChange{{Name: "devicesKeyDurationDays", Old: "180", New: "90"}},
 	}}
-	if !reflect.DeepEqual(p.Ops, want) {
-		t.Errorf("ops = %+v, want %+v", p.Ops, want)
+	if !reflect.DeepEqual(p.ops, want) {
+		t.Errorf("ops = %+v, want %+v", p.ops, want)
 	}
 }
 
@@ -99,11 +99,11 @@ func TestBuildListOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Search path order is significant; port and tag order is not.
-	if len(p.Ops) != 1 {
-		t.Fatalf("ops = %+v, want only the search path update", p.Ops)
+	if len(p.ops) != 1 {
+		t.Fatalf("ops = %+v, want only the search path update", p.ops)
 	}
-	if _, ok := p.Ops[0].(SearchPathsUpdate); !ok {
-		t.Errorf("op = %T, want SearchPathsUpdate", p.Ops[0])
+	if _, ok := p.ops[0].(searchPathsUpdate); !ok {
+		t.Errorf("op = %T, want searchPathsUpdate", p.ops[0])
 	}
 }
 
@@ -130,10 +130,10 @@ func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Ops) != 1 {
-		t.Fatalf("ops = %+v, want only the service update", p.Ops)
+	if len(p.ops) != 1 {
+		t.Fatalf("ops = %+v, want only the service update", p.ops)
 	}
-	put := p.Ops[0].(ServicePut)
+	put := p.ops[0].(servicePut)
 	if string(put.New.Other["future"]) != `{"a":1}` {
 		t.Errorf("other fields = %v, want them written back unchanged", put.New.Other)
 	}
@@ -143,13 +143,13 @@ func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Ops) != 3 {
-		t.Fatalf("ops = %+v, want a split DNS update, a service update and a delete", p.Ops)
+	if len(p.ops) != 3 {
+		t.Fatalf("ops = %+v, want a split DNS update, a service update and a delete", p.ops)
 	}
-	if split := p.Ops[0].(SplitDNSUpdate); !reflect.DeepEqual(split.Patch, map[string][]string{"other.example.com": nil}) {
+	if split := p.ops[0].(splitDNSUpdate); !reflect.DeepEqual(split.Patch, map[string][]string{"other.example.com": nil}) {
 		t.Errorf("split DNS patch = %v, want only the undeclared domain removed", split.Patch)
 	}
-	if del := p.Ops[2].(ServiceDelete); del.Old.Name != "svc:other" {
+	if del := p.ops[2].(serviceDelete); del.Old.Name != "svc:other" {
 		t.Errorf("deleted %q, want the undeclared service", del.Old.Name)
 	}
 

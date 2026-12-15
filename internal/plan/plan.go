@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,16 +32,24 @@ type State struct {
 // Plan is the ordered list of operations that bring a tailnet to its
 // configuration.
 type Plan struct {
-	Ops []Op
+	ops []op
+}
+
+// Equal reports whether both plans make the same changes to the same state.
+// Apply uses it to notice that the tailnet moved while the plan was shown.
+// The state that a plan is built from is normalized when it is read, so equal
+// values mean the same tailnet.
+func (p Plan) Equal(other Plan) bool {
+	return reflect.DeepEqual(p.ops, other.ops)
 }
 
 // Empty reports whether the tailnet already matches the configuration.
-func (p Plan) Empty() bool { return len(p.Ops) == 0 }
+func (p Plan) Empty() bool { return len(p.ops) == 0 }
 
 // ChangesPolicy reports whether the plan replaces the policy file.
 func (p Plan) ChangesPolicy() bool {
-	return slices.ContainsFunc(p.Ops, func(op Op) bool {
-		_, ok := op.(PolicyUpdate)
+	return slices.ContainsFunc(p.ops, func(op op) bool {
+		_, ok := op.(policyUpdate)
 		return ok
 	})
 }
@@ -49,24 +58,24 @@ func (p Plan) ChangesPolicy() bool {
 // setting and each split DNS domain on its own, everything else once.
 func (p Plan) Changes() int {
 	n := 0
-	for _, op := range p.Ops {
+	for _, op := range p.ops {
 		n += op.changes()
 	}
 	return n
 }
 
-// FieldChange is one changed scalar field.
-type FieldChange struct {
+// fieldChange is one changed scalar field.
+type fieldChange struct {
 	Name     string
 	Old, New string
 }
 
-// Op is one write to the API. The concrete types below are the full set.
-// The unexported methods keep it that way: a new operation does not compile
-// until it can count, show and apply itself.
-type Op interface {
-	// Target names what the operation changes, for display.
-	Target() string
+// op is one write to the API. The concrete types below are the full set. A
+// new operation does not compile until it can name, count, show and apply
+// itself.
+type op interface {
+	// target names what the operation changes, for display.
+	target() string
 	// changes is the number of changes the operation shows.
 	changes() int
 	// render writes the operation with the values it changes. Writing to
@@ -77,57 +86,57 @@ type Op interface {
 }
 
 type (
-	// PolicyUpdate replaces the policy file. Old and ETag are the version
+	// policyUpdate replaces the policy file. Old and ETag are the version
 	// the plan was computed from.
-	PolicyUpdate struct {
+	policyUpdate struct {
 		Old, New string
 		ETag     string
 	}
-	// SettingsUpdate changes the settings set in Patch.
-	SettingsUpdate struct {
+	// settingsUpdate changes the settings set in Patch.
+	settingsUpdate struct {
 		Patch   tailnet.Settings
-		Changes []FieldChange
+		Changes []fieldChange
 	}
-	MagicDNSUpdate    struct{ Old, New bool }
-	NameserversUpdate struct{ Old, New []string }
-	SearchPathsUpdate struct{ Old, New []string }
-	// SplitDNSUpdate sets the domains in Patch. A nil list removes the
+	magicDNSUpdate    struct{ Old, New bool }
+	nameserversUpdate struct{ Old, New []string }
+	searchPathsUpdate struct{ Old, New []string }
+	// splitDNSUpdate sets the domains in Patch. A nil list removes the
 	// domain. Old holds the previous nameservers of those domains.
-	SplitDNSUpdate struct {
+	splitDNSUpdate struct {
 		Old   map[string][]string
 		Patch map[string][]string
 	}
-	ContactUpdate struct{ Kind, Old, New string }
-	// ServicePut creates the service when Old is nil and updates it
+	contactUpdate struct{ Kind, Old, New string }
+	// servicePut creates the service when Old is nil and updates it
 	// otherwise. New is the complete object to store.
-	ServicePut struct {
+	servicePut struct {
 		Old *tailnet.Service
 		New tailnet.Service
 	}
-	// ServiceDelete deletes a service. Old is the service as it was read,
+	// serviceDelete deletes a service. Old is the service as it was read,
 	// so that a plan for a service that changed since is a different plan.
-	ServiceDelete struct{ Old tailnet.Service }
+	serviceDelete struct{ Old tailnet.Service }
 )
 
-func (PolicyUpdate) Target() string      { return "policy" }
-func (SettingsUpdate) Target() string    { return "settings" }
-func (MagicDNSUpdate) Target() string    { return "dns.magicDNS" }
-func (NameserversUpdate) Target() string { return "dns.nameservers" }
-func (SearchPathsUpdate) Target() string { return "dns.searchPaths" }
-func (SplitDNSUpdate) Target() string    { return "dns.splitDNS" }
-func (o ContactUpdate) Target() string   { return "contacts." + o.Kind }
-func (o ServicePut) Target() string      { return fmt.Sprintf("services[%q]", o.New.Name) }
-func (o ServiceDelete) Target() string   { return fmt.Sprintf("services[%q]", o.Old.Name) }
+func (policyUpdate) target() string      { return "policy" }
+func (settingsUpdate) target() string    { return "settings" }
+func (magicDNSUpdate) target() string    { return "dns.magicDNS" }
+func (nameserversUpdate) target() string { return "dns.nameservers" }
+func (searchPathsUpdate) target() string { return "dns.searchPaths" }
+func (splitDNSUpdate) target() string    { return "dns.splitDNS" }
+func (o contactUpdate) target() string   { return "contacts." + o.Kind }
+func (o servicePut) target() string      { return fmt.Sprintf("services[%q]", o.New.Name) }
+func (o serviceDelete) target() string   { return fmt.Sprintf("services[%q]", o.Old.Name) }
 
-func (PolicyUpdate) changes() int      { return 1 }
-func (o SettingsUpdate) changes() int  { return len(o.Changes) }
-func (MagicDNSUpdate) changes() int    { return 1 }
-func (NameserversUpdate) changes() int { return 1 }
-func (SearchPathsUpdate) changes() int { return 1 }
-func (o SplitDNSUpdate) changes() int  { return len(o.Patch) }
-func (ContactUpdate) changes() int     { return 1 }
-func (ServicePut) changes() int        { return 1 }
-func (ServiceDelete) changes() int     { return 1 }
+func (policyUpdate) changes() int      { return 1 }
+func (o settingsUpdate) changes() int  { return len(o.Changes) }
+func (magicDNSUpdate) changes() int    { return 1 }
+func (nameserversUpdate) changes() int { return 1 }
+func (searchPathsUpdate) changes() int { return 1 }
+func (o splitDNSUpdate) changes() int  { return len(o.Patch) }
+func (contactUpdate) changes() int     { return 1 }
+func (servicePut) changes() int        { return 1 }
+func (serviceDelete) changes() int     { return 1 }
 
 // Build computes the operations needed to make state match cfg. It is pure:
 // it reads nothing but its arguments. Every section cfg manages must be
@@ -141,7 +150,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 			return Plan{}, fmt.Errorf("policy: current state was not read")
 		}
 		if formatPolicy(cfg.PolicyHuJSON) != formatPolicy(state.Policy.HuJSON) {
-			p.Ops = append(p.Ops, PolicyUpdate{Old: state.Policy.HuJSON, New: cfg.PolicyHuJSON, ETag: state.Policy.ETag})
+			p.ops = append(p.ops, policyUpdate{Old: state.Policy.HuJSON, New: cfg.PolicyHuJSON, ETag: state.Policy.ETag})
 		}
 	}
 
@@ -154,7 +163,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 			return Plan{}, err
 		}
 		if len(op.Changes) > 0 {
-			p.Ops = append(p.Ops, op)
+			p.ops = append(p.ops, op)
 		}
 	}
 
@@ -162,7 +171,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.DNS == nil {
 			return Plan{}, fmt.Errorf("dns: current state was not read")
 		}
-		p.Ops = append(p.Ops, diffDNS(*cfg.DNS, *state.DNS, cfg.Prunes(config.PruneSplitDNS))...)
+		p.ops = append(p.ops, diffDNS(*cfg.DNS, *state.DNS, cfg.Prunes(config.PruneSplitDNS))...)
 	}
 
 	if cfg.Contacts != nil {
@@ -179,7 +188,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 			{"security", want.Security, have.Security},
 		} {
 			if c.want != nil && *c.want != deref(c.have) {
-				p.Ops = append(p.Ops, ContactUpdate{Kind: c.kind, Old: deref(c.have), New: *c.want})
+				p.ops = append(p.ops, contactUpdate{Kind: c.kind, Old: deref(c.have), New: *c.want})
 			}
 		}
 	}
@@ -188,7 +197,7 @@ func Build(cfg *config.Config, state State) (Plan, error) {
 		if state.Services == nil {
 			return Plan{}, fmt.Errorf("services: current state was not read")
 		}
-		p.Ops = append(p.Ops, diffServices(*cfg.Services, *state.Services, cfg.Prunes(config.PruneServices))...)
+		p.ops = append(p.ops, diffServices(*cfg.Services, *state.Services, cfg.Prunes(config.PruneServices))...)
 	}
 
 	return p, nil
@@ -211,8 +220,8 @@ func formatPolicy(s string) string {
 	return string(v.Pack())
 }
 
-func diffSettings(want, have tailnet.Settings) (SettingsUpdate, error) {
-	var op SettingsUpdate
+func diffSettings(want, have tailnet.Settings) (settingsUpdate, error) {
+	var op settingsUpdate
 	p := &op.Patch
 	err := errors.Join(
 		diffSetting(&op, "aclsExternallyManagedOn", want.ACLsExternallyManagedOn, have.ACLsExternallyManagedOn, &p.ACLsExternallyManagedOn),
@@ -234,14 +243,14 @@ func diffSettings(want, have tailnet.Settings) (SettingsUpdate, error) {
 // diffSetting records a change to one managed setting. An unknown current
 // value is an error instead of a diff: a value that cannot be compared
 // cannot be shown for review either.
-func diffSetting[T comparable](op *SettingsUpdate, name string, want, have *T, patch **T) error {
+func diffSetting[T comparable](op *settingsUpdate, name string, want, have *T, patch **T) error {
 	switch {
 	case want == nil:
 	case have == nil:
 		return fmt.Errorf("settings.%s: current value is unknown; the API returns only the settings the credentials may read", name)
 	case *want != *have:
 		*patch = want
-		op.Changes = append(op.Changes, FieldChange{Name: name, Old: display(*have), New: display(*want)})
+		op.Changes = append(op.Changes, fieldChange{Name: name, Old: display(*have), New: display(*want)})
 	}
 	return nil
 }
@@ -257,18 +266,18 @@ func display(v any) string {
 
 // diffDNS compares the DNS keys that want sets. With prune, split DNS domains
 // that want does not list are removed.
-func diffDNS(want, have tailnet.DNS, prune bool) []Op {
-	var ops []Op
+func diffDNS(want, have tailnet.DNS, prune bool) []op {
+	var ops []op
 	// Nameservers go before MagicDNS, which depends on them.
 	if want.Nameservers != nil && !slices.Equal(*want.Nameservers, deref(have.Nameservers)) {
-		ops = append(ops, NameserversUpdate{Old: deref(have.Nameservers), New: *want.Nameservers})
+		ops = append(ops, nameserversUpdate{Old: deref(have.Nameservers), New: *want.Nameservers})
 	}
 	if want.MagicDNS != nil && *want.MagicDNS != deref(have.MagicDNS) {
-		ops = append(ops, MagicDNSUpdate{Old: deref(have.MagicDNS), New: *want.MagicDNS})
+		ops = append(ops, magicDNSUpdate{Old: deref(have.MagicDNS), New: *want.MagicDNS})
 	}
 	// Search paths are ordered: resolvers try them in sequence.
 	if want.SearchPaths != nil && !slices.Equal(*want.SearchPaths, deref(have.SearchPaths)) {
-		ops = append(ops, SearchPathsUpdate{Old: deref(have.SearchPaths), New: *want.SearchPaths})
+		ops = append(ops, searchPathsUpdate{Old: deref(have.SearchPaths), New: *want.SearchPaths})
 	}
 	if want.SplitDNS != nil {
 		current := map[string][]string{}
@@ -296,7 +305,7 @@ func diffDNS(want, have tailnet.DNS, prune bool) []Op {
 					old[domain] = cur
 				}
 			}
-			ops = append(ops, SplitDNSUpdate{Old: old, Patch: patch})
+			ops = append(ops, splitDNSUpdate{Old: old, Patch: patch})
 		}
 	}
 	return ops
@@ -304,8 +313,8 @@ func diffDNS(want, have tailnet.DNS, prune bool) []Op {
 
 // diffServices compares the declared services. With prune, services that
 // want does not declare are deleted.
-func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, prune bool) []Op {
-	var ops []Op
+func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, prune bool) []op {
+	var ops []op
 
 	current := map[string]tailnet.Service{}
 	for _, svc := range have {
@@ -331,7 +340,7 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, p
 		if !changed {
 			continue
 		}
-		put := ServicePut{New: next}
+		put := servicePut{New: next}
 		if exists {
 			put.Old = &cur
 		}
@@ -343,7 +352,7 @@ func diffServices(want map[string]tailnet.ServiceSpec, have []tailnet.Service, p
 	}
 	for _, name := range slices.Sorted(maps.Keys(current)) {
 		if _, declared := want[name]; !declared {
-			ops = append(ops, ServiceDelete{Old: current[name]})
+			ops = append(ops, serviceDelete{Old: current[name]})
 		}
 	}
 	return ops

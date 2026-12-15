@@ -10,9 +10,9 @@ import (
 )
 
 // Render returns a human-readable description of the plan.
-func Render(p Plan) string {
+func (p Plan) Render() string {
 	var b strings.Builder
-	for _, op := range p.Ops {
+	for _, op := range p.ops {
 		op.render(&b)
 	}
 	if p.Empty() {
@@ -25,8 +25,8 @@ func Render(p Plan) string {
 
 // Each operation writes itself as a header line and the values it changes.
 
-func header(w *strings.Builder, mark string, op Op) {
-	fmt.Fprintf(w, "%s %s\n", mark, visible(op.Target()))
+func header(w *strings.Builder, mark string, op op) {
+	fmt.Fprintf(w, "%s %s\n", mark, visible(op.target()))
 }
 
 func line(w *strings.Builder, format string, args ...any) {
@@ -62,36 +62,36 @@ func isControl(r rune) bool {
 	return (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) && r != '\t'
 }
 
-func (o PolicyUpdate) render(w *strings.Builder) {
+func (o policyUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	for _, l := range unifiedDiff(formatPolicy(o.Old), formatPolicy(o.New), 3) {
 		line(w, "%s", l)
 	}
 }
 
-func (o SettingsUpdate) render(w *strings.Builder) {
+func (o settingsUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	for _, c := range o.Changes {
 		line(w, "%s: %s -> %s", c.Name, c.Old, c.New)
 	}
 }
 
-func (o MagicDNSUpdate) render(w *strings.Builder) {
+func (o magicDNSUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%t -> %t", o.Old, o.New)
 }
 
-func (o NameserversUpdate) render(w *strings.Builder) {
+func (o nameserversUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%s -> %s", list(o.Old), list(o.New))
 }
 
-func (o SearchPathsUpdate) render(w *strings.Builder) {
+func (o searchPathsUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%s -> %s", list(o.Old), list(o.New))
 }
 
-func (o SplitDNSUpdate) render(w *strings.Builder) {
+func (o splitDNSUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	for _, domain := range slices.Sorted(maps.Keys(o.Patch)) {
 		old, existed := o.Old[domain]
@@ -106,12 +106,12 @@ func (o SplitDNSUpdate) render(w *strings.Builder) {
 	}
 }
 
-func (o ContactUpdate) render(w *strings.Builder) {
+func (o contactUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%s -> %s", quote(o.Old), quote(o.New))
 }
 
-func (o ServicePut) render(w *strings.Builder) {
+func (o servicePut) render(w *strings.Builder) {
 	if o.Old == nil {
 		header(w, "+", o)
 		line(w, "ports: %s", list(o.New.Ports))
@@ -131,8 +131,8 @@ func (o ServicePut) render(w *strings.Builder) {
 	}
 }
 
-func (o ServiceDelete) render(w *strings.Builder) {
-	fmt.Fprintf(w, "- %s (not declared)\n", visible(o.Target()))
+func (o serviceDelete) render(w *strings.Builder) {
+	fmt.Fprintf(w, "- %s (not declared)\n", visible(o.target()))
 	line(w, "ports: %s", list(o.Old.Ports))
 	line(w, "tags: %s", list(o.Old.Tags))
 	line(w, "comment: %s", quote(o.Old.Comment))
