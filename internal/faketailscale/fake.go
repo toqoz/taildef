@@ -59,6 +59,9 @@ type Server struct {
 	// Fail maps "METHOD /path/below/the/tailnet" to a status code to return
 	// instead of handling the request.
 	Fail map[string]int
+	// IgnoreWrites lists writes, as "METHOD /path/below/the/tailnet", that
+	// are answered with success and change nothing.
+	IgnoreWrites []string
 	// LoseResponse lists writes, as "METHOD /path/below/the/tailnet", that
 	// are handled in full and then left unanswered: the connection is
 	// closed, as when the network fails after the request arrived.
@@ -193,6 +196,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if isWrite {
 		s.Writes = append(s.Writes, strings.TrimSpace(r.Method+" "+path+" "+string(body)))
+	}
+
+	if isWrite && slices.Contains(s.IgnoreWrites, r.Method+" "+path) {
+		reply(w, map[string]any{})
+		return
 	}
 
 	decode := func(v any) bool {

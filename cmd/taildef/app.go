@@ -78,7 +78,9 @@ func (a app) run(ctx context.Context, args []string) int {
 				v = info.Main.Version
 			}
 		}
-		fmt.Fprintln(a.stdout, "taildef", v)
+		if _, err := fmt.Fprintln(a.stdout, "taildef", v); err != nil {
+			return exitError
+		}
 		return exitOK
 	case "help", "-h", "--help":
 		fmt.Fprint(a.stdout, usage)
@@ -100,15 +102,24 @@ func (a app) run(ctx context.Context, args []string) int {
 
 func (a app) flags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet("taildef "+name, flag.ContinueOnError)
-	fs.SetOutput(a.stderr)
+	// The flag package would print each error itself, and run prints it
+	// again. parse decides what is shown.
+	fs.SetOutput(io.Discard)
 	return fs
 }
 
-func parse(fs *flag.FlagSet, args []string) error {
-	if err := fs.Parse(args); err != nil {
+// parse reads the flags of one command. For -h it prints the flags and
+// returns flag.ErrHelp.
+func (a app) parse(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		fs.SetOutput(a.stdout)
+		fs.Usage()
 		return err
-	}
-	if fs.NArg() > 0 {
+	case err != nil:
+		return fmt.Errorf("%w; run %q for the flags", err, fs.Name()+" -h")
+	case fs.NArg() > 0:
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	return nil
@@ -118,7 +129,7 @@ func (a app) runValidate(ctx context.Context, args []string) (int, error) {
 	fs := a.flags("validate")
 	file := fs.String("f", "tailnet.yaml", "configuration file")
 	remote := fs.Bool("remote", false, "also validate the policy file and run its tests through the API")
-	if err := parse(fs, args); err != nil {
+	if err := a.parse(fs, args); err != nil {
 		return exitError, err
 	}
 	cfg, err := config.Load(*file)
@@ -134,32 +145,42 @@ func (a app) runValidate(ctx context.Context, args []string) (int, error) {
 			return exitError, fmt.Errorf("policy validation failed: %w", err)
 		}
 	}
-	fmt.Fprintln(a.stdout, "Configuration is valid.")
+	if _, err := fmt.Fprintln(a.stdout, "Configuration is valid."); err != nil {
+		return exitError, fmt.Errorf("the result could not be written: %w", err)
+	}
 	return exitOK, nil
+}
+
+// prepared is what plan and apply start from: a configuration, a client for
+// its tailnet, and the plan that leads from the tailnet to the configuration.
+type prepared struct {
+	cfg  *config.Config
+	api  *tsapi.Client
+	plan plan.Plan
 }
 
 // prepare loads the configuration, reads the current state and builds the
 // plan. A changed policy is validated by the API here, before anything is
 // written, so that failing policy tests block every other change as well.
-func (a app) prepare(ctx context.Context, file string) (*config.Config, *tsapi.Client, plan.Plan, error) {
+func (a app) prepare(ctx context.Context, file string) (prepared, error) {
 	cfg, err := config.Load(file)
 	if err != nil {
-		return nil, nil, plan.Plan{}, err
+		return prepared{}, err
 	}
 	api, err := tsapi.New(ctx, cfg.Tailnet, a.opts)
 	if err != nil {
-		return nil, nil, plan.Plan{}, err
+		return prepared{}, err
 	}
 	p, err := build(ctx, api, cfg)
 	if err != nil {
-		return nil, nil, plan.Plan{}, err
+		return prepared{}, err
 	}
 	if p.ChangesPolicy() {
 		if err := api.ValidatePolicy(ctx, cfg.PolicyHuJSON); err != nil {
-			return nil, nil, plan.Plan{}, fmt.Errorf("policy validation failed: %w", err)
+			return prepared{}, fmt.Errorf("policy validation failed: %w", err)
 		}
 	}
-	return cfg, api, p, nil
+	return prepared{cfg, api, p}, nil
 }
 
 // build reads the current state and returns the plan it leads to.
@@ -174,13 +195,14 @@ func build(ctx context.Context, api *tsapi.Client, cfg *config.Config) (plan.Pla
 func (a app) runPlan(ctx context.Context, args []string) (int, error) {
 	fs := a.flags("plan")
 	file := fs.String("f", "tailnet.yaml", "configuration file")
-	if err := parse(fs, args); err != nil {
+	if err := a.parse(fs, args); err != nil {
 		return exitError, err
 	}
-	cfg, _, p, err := a.prepare(ctx, *file)
+	prep, err := a.prepare(ctx, *file)
 	if err != nil {
 		return exitError, err
 	}
+	cfg, p := prep.cfg, prep.plan
 	if err := a.show(cfg, p, ""); err != nil {
 		return exitError, err
 	}
@@ -194,13 +216,14 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 	fs := a.flags("apply")
 	file := fs.String("f", "tailnet.yaml", "configuration file")
 	yes := fs.Bool("yes", false, "apply without asking for confirmation")
-	if err := parse(fs, args); err != nil {
+	if err := a.parse(fs, args); err != nil {
 		return exitError, err
 	}
-	cfg, api, p, err := a.prepare(ctx, *file)
+	prep, err := a.prepare(ctx, *file)
 	if err != nil {
 		return exitError, err
 	}
+	cfg, api, p := prep.cfg, prep.api, prep.plan
 	prompt := ""
 	if !p.Empty() && !*yes {
 		prompt = fmt.Sprintf("\nApply these changes to %s? Only \"yes\" is accepted: ", cfg.Tailnet)

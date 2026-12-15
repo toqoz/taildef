@@ -24,7 +24,7 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 	name := fs.String("tailnet", "", "name of the tailnet to import (required)")
 	out := fs.String("out", "", "directory to write tailnet.yaml and policy.hujson to (required)")
 	sectionsFlag := fs.String("sections", strings.Join(allSections, ","), "comma-separated sections to import")
-	if err := parse(fs, args); err != nil {
+	if err := a.parse(fs, args); err != nil {
 		return exitError, err
 	}
 	if *name == "" || *out == "" {
@@ -88,8 +88,11 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 	var created []string
 	for _, f := range files {
 		if err := writeNew(f.path, f.data); err != nil {
+			// A failed import must leave nothing behind. If it does, say so.
 			for _, path := range created {
-				os.Remove(path)
+				if removeErr := os.Remove(path); removeErr != nil {
+					err = errors.Join(err, fmt.Errorf("%s was written and could not be removed: %w", path, removeErr))
+				}
 			}
 			return exitError, err
 		}

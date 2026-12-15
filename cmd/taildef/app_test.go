@@ -579,6 +579,39 @@ func TestServiceListThatCannotBeTrustedStopsThePlan(t *testing.T) {
 	wantContains(t, out, "the API returned a service without a name")
 }
 
+// A response that says the write worked is not taken at its word.
+func TestApplyFailsWhenAnAcceptedWriteChangedNothing(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	e.server.IgnoreWrites = []string{"POST /dns/preferences"}
+	out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
+	wantContains(t, out, "applied  dns.magicDNS", "Still different after apply:", "true -> false", "does not match the configuration after apply")
+}
+
+// When the state cannot be read after the writes, the apply does not claim
+// that it worked, and it does not claim that nothing was written.
+func TestApplyReportsAResultItCannotVerify(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
+	e.server.BeforeWrite = func(method, path string) {
+		e.server.Fail = map[string]int{"GET /dns/preferences": http.StatusInternalServerError}
+	}
+	out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
+	wantContains(t, out, "applied  dns.magicDNS", "applied, but the result could not be verified")
+}
+
+func TestFlagErrorsAreShownOnce(t *testing.T) {
+	e := newEnv(t)
+	out := e.wantExit(exitError, "", "plan", "--nope")
+	if n := strings.Count(out, "flag provided but not defined"); n != 1 {
+		t.Errorf("the error is shown %d times:\n%s", n, out)
+	}
+	wantContains(t, out, `run "taildef plan -h" for the flags`)
+	wantContains(t, e.wantExit(exitOK, "", "plan", "-h"), "configuration file")
+}
+
 func TestImportDoesNotDependOnTheOrderTheAPIAnswersIn(t *testing.T) {
 	first, second := newEnv(t), newEnv(t)
 	for _, e := range []*env{first, second} {
