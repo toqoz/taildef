@@ -6,7 +6,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/toqoz/taildef/internal/cli"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
 
@@ -27,11 +26,11 @@ func main() {
 		stop()
 	}()
 
-	app := cli.App{
-		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
-		Stderr: os.Stderr,
-		API: tsapi.Options{
+	a := app{
+		stdin:  os.Stdin,
+		stdout: os.Stdout,
+		stderr: os.Stderr,
+		api: tsapi.Options{
 			BaseURL:           os.Getenv("TAILSCALE_BASE_URL"),
 			APIKey:            os.Getenv("TAILSCALE_API_KEY"),
 			OAuthClientID:     os.Getenv("TAILSCALE_OAUTH_CLIENT_ID"),
@@ -39,5 +38,5 @@ func main() {
 			IDToken:           os.Getenv("TAILSCALE_ID_TOKEN"),
 		},
 	}
-	os.Exit(app.Run(ctx, os.Args[1:]))
+	os.Exit(a.run(ctx, os.Args[1:]))
 }

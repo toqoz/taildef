@@ -23,7 +23,7 @@
           # Update this hash whenever go.mod or go.sum changes.
           vendorHash = "sha256-SEU8EO8wdWpJiC9yIjcS1IgWrMIdZCpSZeEOeJxsWyE=";
           subPackages = [ "cmd/taildef" ];
-          ldflags = [ "-X github.com/toqoz/taildef/internal/cli.version=${version}" ];
+          ldflags = [ "-X main.version=${version}" ];
           meta = {
             description = "Declarative tailnet management without state files";
             homepage = "https://github.com/toqoz/taildef";
