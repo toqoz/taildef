@@ -110,3 +110,38 @@ func TestPruneWaitsForTheServicesWrittenBefore(t *testing.T) {
 	e.wantWrites("PUT /vip-services/svc:new ", "DELETE /vip-services/svc:web")
 	e.wantExit(exitOK, "", "plan", "-f", e.config())
 }
+
+// Tailscale stores the standard format of the policy file, which changes more
+// than whitespace between tokens. A local file that differs from its own
+// standard format only must not be planned again and again.
+func TestPolicyThatTheServerReformatsConverges(t *testing.T) {
+	for name, policy := range map[string]string{
+		"space at the end of a comment":    "// note  \n{\n\t\"grants\": [],\n}\n",
+		"CRLF line ends":                   "// note\r\n{\r\n\t\"grants\": [],\r\n}\r\n",
+		"indented block comment":           "{\n\t/* one\n\t\t\t   two */\n\t\"grants\": [],\n}\n",
+		"escaped character in a string":    "{\n\t\"grants\": [],\n\t\"hosts\": {\"a\\u003eb\": \"100.64.0.1\"},\n}\n",
+		"comment that starts with a slash": "{\n\t/*/ allow */\n\t\"grants\": [],\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.importAll()
+			if err := os.WriteFile(filepath.Join(e.dir, "policy.hujson"), []byte(policy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
+			e.server.Writes = nil
+			wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
+			e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
+			e.wantWrites()
+		})
+	}
+}
+
+// The text of a block comment is compared, also when it starts with a slash.
+func TestBlockCommentThatStartsWithASlashIsCompared(t *testing.T) {
+	e := newEnv(t)
+	e.server.Policy = "{\n\t/*/ allow */\n\t\"grants\": [],\n}\n"
+	e.importAll()
+	e.edit("policy.hujson", "/*/ allow */", "/*/ deny */")
+	wantContains(t, e.wantExit(exitDiff, "", "plan", "-f", e.config()), "deny")
+}

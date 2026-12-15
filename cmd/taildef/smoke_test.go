@@ -185,7 +185,9 @@ func TestSmoke(t *testing.T) {
 
 	t.Run("policy", func(t *testing.T) {
 		edit(t, policy, func(p string) string {
-			return "// taildef smoke test: this comment must survive.\n" + patchPolicy(t, p, "tagOwners", tag, `["autogroup:admin"]`)
+			// The spaces at the end of the comment are something the stored
+			// format drops. The plan after the apply must still be empty.
+			return "// taildef smoke test: this comment must survive.  \n" + patchPolicy(t, p, "tagOwners", tag, `["autogroup:admin"]`)
 		})
 		applyAndVerify(t, "~ policy", "+ // taildef smoke test")
 

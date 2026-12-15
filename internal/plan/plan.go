@@ -318,14 +318,22 @@ func formatPolicy(s string) string {
 }
 
 // policyKey returns a text that is equal for two policy files exactly when
-// they differ in nothing but whitespace and trailing commas. Comments are part
-// of it. formatPolicy cannot serve for this: the standard format keeps the
-// line breaks and the trailing commas that the author chose.
+// Tailscale stores them as the same policy up to line breaks and trailing
+// commas. Comments are part of it.
+//
+// The file is put into the standard format first, because that is what
+// Tailscale stores, and the format changes more than the space between
+// tokens: it trims comment lines, re-indents block comments and rewrites
+// escapes in strings. Without that step, a file that differs from its own
+// standard format would be planned on every run. The format alone cannot
+// serve either: it keeps the line breaks and the trailing commas that the
+// author chose.
 func policyKey(src string) string {
 	v, err := hujson.Parse([]byte(src))
 	if err != nil {
 		return src
 	}
+	v.Format()
 	stripLayout(&v)
 	return string(v.Pack())
 }
@@ -377,7 +385,9 @@ func comments(b hujson.Extra) hujson.Extra {
 			out = append(append(out, b[:n]...), '\n')
 			b = b[n:]
 		case bytes.HasPrefix(b, []byte("/*")):
-			n := bytes.Index(b, []byte("*/")) + len("*/")
+			// The end is searched behind the opening, or "/*/" would
+			// count as a whole comment.
+			n := len("/*") + bytes.Index(b[len("/*"):], []byte("*/")) + len("*/")
 			out = append(out, b[:n]...)
 			b = b[n:]
 		default:

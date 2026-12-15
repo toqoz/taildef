@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/tailscale/hujson"
 )
 
 // FuzzUnifiedDiff checks that the diff turns a into b: every hunk starts at
@@ -95,6 +97,27 @@ func FuzzVisible(f *testing.F) {
 		}
 		if !strings.ContainsFunc(s, isControl) && out != s {
 			t.Errorf("visible(%q) = %q; text without such characters must not change", s, out)
+		}
+	})
+}
+
+// FuzzPolicyKey checks that a policy file and what Tailscale stores for it
+// compare as equal: the stored text is the standard format of the file, and
+// formatting must not change the key. Otherwise a plan would never be empty.
+func FuzzPolicyKey(f *testing.F) {
+	f.Add("// note  \n{\n\t\"grants\": [],\n}\n")
+	f.Add("{\r\n\t\"a\": [1, 2,],\r\n}\r\n")
+	f.Add("{\n\t/* one\n\t\t\t   two */\n\t\"a\\u003eb\": /*/ x */ null,\n}")
+	f.Add("[1,2, // c\n 3]")
+	f.Fuzz(func(t *testing.T, src string) {
+		v, err := hujson.Parse([]byte(src))
+		if err != nil {
+			return
+		}
+		v.Format()
+		stored := string(v.Pack())
+		if policyKey(src) != policyKey(stored) {
+			t.Errorf("the key of %q differs from the key of its standard format %q:\n%q\n%q", src, stored, policyKey(src), policyKey(stored))
 		}
 	})
 }
