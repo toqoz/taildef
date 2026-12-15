@@ -3,7 +3,6 @@ package plan
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -26,11 +25,11 @@ func Render(p Plan) string {
 
 // Each operation writes itself as a header line and the values it changes.
 
-func header(w io.Writer, mark string, op Op) {
+func header(w *strings.Builder, mark string, op Op) {
 	fmt.Fprintf(w, "%s %s\n", mark, visible(op.Target()))
 }
 
-func line(w io.Writer, format string, args ...any) {
+func line(w *strings.Builder, format string, args ...any) {
 	fmt.Fprintf(w, "    %s\n", visible(fmt.Sprintf(format, args...)))
 }
 
@@ -63,36 +62,36 @@ func isControl(r rune) bool {
 	return (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) && r != '\t'
 }
 
-func (o PolicyUpdate) render(w io.Writer) {
+func (o PolicyUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	for _, l := range unifiedDiff(formatPolicy(o.Old), formatPolicy(o.New), 3) {
 		line(w, "%s", l)
 	}
 }
 
-func (o SettingsUpdate) render(w io.Writer) {
+func (o SettingsUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	for _, c := range o.Changes {
 		line(w, "%s: %s -> %s", c.Name, c.Old, c.New)
 	}
 }
 
-func (o MagicDNSUpdate) render(w io.Writer) {
+func (o MagicDNSUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%t -> %t", o.Old, o.New)
 }
 
-func (o NameserversUpdate) render(w io.Writer) {
+func (o NameserversUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%s -> %s", list(o.Old), list(o.New))
 }
 
-func (o SearchPathsUpdate) render(w io.Writer) {
+func (o SearchPathsUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%s -> %s", list(o.Old), list(o.New))
 }
 
-func (o SplitDNSUpdate) render(w io.Writer) {
+func (o SplitDNSUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	for _, domain := range slices.Sorted(maps.Keys(o.Patch)) {
 		old, existed := o.Old[domain]
@@ -107,12 +106,12 @@ func (o SplitDNSUpdate) render(w io.Writer) {
 	}
 }
 
-func (o ContactUpdate) render(w io.Writer) {
+func (o ContactUpdate) render(w *strings.Builder) {
 	header(w, "~", o)
 	line(w, "%s -> %s", quote(o.Old), quote(o.New))
 }
 
-func (o ServicePut) render(w io.Writer) {
+func (o ServicePut) render(w *strings.Builder) {
 	if o.Old == nil {
 		header(w, "+", o)
 		line(w, "ports: %s", list(o.New.Ports))
@@ -132,7 +131,7 @@ func (o ServicePut) render(w io.Writer) {
 	}
 }
 
-func (o ServiceDelete) render(w io.Writer) {
+func (o ServiceDelete) render(w *strings.Builder) {
 	fmt.Fprintf(w, "- %s (not declared)\n", visible(o.Target()))
 	line(w, "ports: %s", list(o.Old.Ports))
 	line(w, "tags: %s", list(o.Old.Tags))

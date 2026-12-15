@@ -6,10 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/tailscale/hujson"
 
@@ -69,8 +69,9 @@ type Op interface {
 	Target() string
 	// changes is the number of changes the operation shows.
 	changes() int
-	// render writes the operation with the values it changes.
-	render(w io.Writer)
+	// render writes the operation with the values it changes. Writing to
+	// a builder cannot fail.
+	render(w *strings.Builder)
 	// apply sends the operation to the API.
 	apply(ctx context.Context, api *tsapi.Client) error
 }
