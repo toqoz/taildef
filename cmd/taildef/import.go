@@ -19,23 +19,23 @@ import (
 
 var allSections = []string{"policy", "settings", "dns", "contacts", "services"}
 
-func (a app) runImport(ctx context.Context, args []string) (int, error) {
+func (a app) runImport(ctx context.Context, args []string) error {
 	fs := a.flags("import")
 	name := fs.String("tailnet", "", "name of the tailnet to import (required)")
 	out := fs.String("out", "", "directory to write tailnet.yaml and policy.hujson to (required)")
 	sectionsFlag := fs.String("sections", strings.Join(allSections, ","), "comma-separated sections to import")
 	if err := a.parse(fs, args); err != nil {
-		return exitError, err
+		return err
 	}
 	if *name == "" || *out == "" {
-		return exitError, errors.New("--tailnet and --out are required")
+		return errors.New("--tailnet and --out are required")
 	}
 	sections := strings.Split(*sectionsFlag, ",")
 	for i, s := range sections {
 		s = strings.TrimSpace(s)
 		sections[i] = s
 		if !slices.Contains(allSections, s) {
-			return exitError, fmt.Errorf("unknown section %q; valid sections are %s", s, strings.Join(allSections, ", "))
+			return fmt.Errorf("unknown section %q; valid sections are %s", s, strings.Join(allSections, ", "))
 		}
 	}
 	want := func(s string) bool { return slices.Contains(sections, s) }
@@ -45,33 +45,33 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 	// Checked before any request, and enforced again when writing.
 	for _, p := range []string{configPath, policyPath} {
 		if _, err := os.Lstat(p); err == nil {
-			return exitError, fmt.Errorf("%s already exists; import only writes new files", p)
+			return fmt.Errorf("%s already exists; import only writes new files", p)
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return exitError, err
+			return err
 		}
 	}
 
 	api, err := tsapi.New(ctx, *name, a.opts)
 	if err != nil {
-		return exitError, err
+		return err
 	}
 
 	cfg, policy, omitted, err := readAll(ctx, api, *name, want)
 	if err != nil {
-		return exitError, err
+		return err
 	}
 
 	data, err := cfg.Marshal()
 	if err != nil {
-		return exitError, err
+		return err
 	}
 	// What is written must be loadable, or the next command would reject
 	// the import's own output.
 	if _, err := config.Parse(data); err != nil {
-		return exitError, fmt.Errorf("the imported state is not a valid configuration: %w", err)
+		return fmt.Errorf("the imported state is not a valid configuration: %w", err)
 	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
-		return exitError, err
+		return err
 	}
 
 	// Files are only ever created, never replaced: an import that fails
@@ -94,7 +94,7 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 					err = errors.Join(err, fmt.Errorf("%s was written and could not be removed: %w", path, removeErr))
 				}
 			}
-			return exitError, err
+			return err
 		}
 		created = append(created, f.path)
 	}
@@ -108,7 +108,7 @@ func (a app) runImport(ctx context.Context, args []string) (int, error) {
 		fmt.Fprintf(&report, "note: the API returned no value for %s, which can mean that the credentials may not read it; it is not in the configuration and stays unmanaged\n", key)
 	}
 	a.report(report.String())
-	return exitOK, nil
+	return nil
 }
 
 // readAll reads the wanted sections of the tailnet into a configuration.

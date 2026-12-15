@@ -28,6 +28,21 @@ const (
 // their own. When it is empty, the version comes from the Go build information.
 var version string
 
+// errChanges is returned by plan when the tailnet differs from the
+// configuration. It is an outcome with an exit code of its own, not a failure
+// to report.
+var errChanges = errors.New("the plan has changes")
+
+// describe returns the text to show for an error. An interrupted request
+// fails with the address it was sent to and the reason "context canceled",
+// which says less than that the command was cancelled.
+func describe(err error) string {
+	if errors.Is(err, context.Canceled) {
+		return "cancelled"
+	}
+	return err.Error()
+}
+
 const usage = `Usage: taildef <command> [flags]
 
 Commands:
@@ -56,7 +71,7 @@ func (a app) run(ctx context.Context, args []string) int {
 		fmt.Fprint(a.stderr, usage)
 		return exitError
 	}
-	var cmd func(context.Context, []string) (int, error)
+	var cmd func(context.Context, []string) error
 	switch args[0] {
 	case "import":
 		cmd = a.runImport
@@ -89,15 +104,15 @@ func (a app) run(ctx context.Context, args []string) int {
 		fmt.Fprintf(a.stderr, "unknown command %q\n\n%s", args[0], usage)
 		return exitError
 	}
-	code, err := cmd(ctx, args[1:])
-	if errors.Is(err, flag.ErrHelp) {
+	switch err := cmd(ctx, args[1:]); {
+	case err == nil, errors.Is(err, flag.ErrHelp):
 		return exitOK
-	}
-	if err != nil {
-		fmt.Fprintf(a.stderr, "error: %v\n", err)
+	case errors.Is(err, errChanges):
+		return exitDiff
+	default:
+		fmt.Fprintf(a.stderr, "error: %s\n", describe(err))
 		return exitError
 	}
-	return code
 }
 
 func (a app) flags(name string) *flag.FlagSet {
@@ -125,30 +140,30 @@ func (a app) parse(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-func (a app) runValidate(ctx context.Context, args []string) (int, error) {
+func (a app) runValidate(ctx context.Context, args []string) error {
 	fs := a.flags("validate")
 	file := fs.String("f", "tailnet.yaml", "configuration file")
 	remote := fs.Bool("remote", false, "also validate the policy file and run its tests through the API")
 	if err := a.parse(fs, args); err != nil {
-		return exitError, err
+		return err
 	}
 	cfg, err := config.Load(*file)
 	if err != nil {
-		return exitError, err
+		return err
 	}
 	if *remote && cfg.Policy != nil {
 		api, err := tsapi.New(ctx, cfg.Tailnet, a.opts)
 		if err != nil {
-			return exitError, err
+			return err
 		}
 		if err := api.ValidatePolicy(ctx, cfg.PolicyHuJSON); err != nil {
-			return exitError, fmt.Errorf("policy validation failed: %w", err)
+			return fmt.Errorf("policy validation failed: %w", err)
 		}
 	}
 	if _, err := fmt.Fprintln(a.stdout, "Configuration is valid."); err != nil {
-		return exitError, fmt.Errorf("the result could not be written: %w", err)
+		return fmt.Errorf("the result could not be written: %w", err)
 	}
-	return exitOK, nil
+	return nil
 }
 
 // prepared is what plan and apply start from: a configuration, a client for
@@ -192,36 +207,36 @@ func build(ctx context.Context, api *tsapi.Client, cfg *config.Config) (plan.Pla
 	return plan.Build(cfg, state)
 }
 
-func (a app) runPlan(ctx context.Context, args []string) (int, error) {
+func (a app) runPlan(ctx context.Context, args []string) error {
 	fs := a.flags("plan")
 	file := fs.String("f", "tailnet.yaml", "configuration file")
 	if err := a.parse(fs, args); err != nil {
-		return exitError, err
+		return err
 	}
 	prep, err := a.prepare(ctx, *file)
 	if err != nil {
-		return exitError, err
+		return err
 	}
 	cfg, p := prep.cfg, prep.plan
 	if err := a.show(cfg, p, ""); err != nil {
-		return exitError, err
+		return err
 	}
 	if p.Empty() {
-		return exitOK, nil
+		return nil
 	}
-	return exitDiff, nil
+	return errChanges
 }
 
-func (a app) runApply(ctx context.Context, args []string) (int, error) {
+func (a app) runApply(ctx context.Context, args []string) error {
 	fs := a.flags("apply")
 	file := fs.String("f", "tailnet.yaml", "configuration file")
 	yes := fs.Bool("yes", false, "apply without asking for confirmation")
 	if err := a.parse(fs, args); err != nil {
-		return exitError, err
+		return err
 	}
 	prep, err := a.prepare(ctx, *file)
 	if err != nil {
-		return exitError, err
+		return err
 	}
 	cfg, api, p := prep.cfg, prep.api, prep.plan
 	prompt := ""
@@ -229,19 +244,19 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 		prompt = fmt.Sprintf("\nApply these changes to %s? Only \"yes\" is accepted: ", cfg.Tailnet)
 	}
 	if err := a.show(cfg, p, prompt); err != nil {
-		return exitError, err
+		return err
 	}
 	if p.Empty() {
-		return exitOK, nil
+		return nil
 	}
 
 	if !*yes {
 		answer, err := a.readLine(ctx)
 		if err != nil {
-			return exitError, err
+			return err
 		}
 		if answer != "yes" {
-			return exitError, errors.New("apply cancelled")
+			return errors.New("apply cancelled")
 		}
 
 		// The plan was approved against a state that may be stale by now.
@@ -249,10 +264,10 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 		// compared again and a moved target is sent back for review.
 		latest, err := build(ctx, api, cfg)
 		if err != nil {
-			return exitError, err
+			return err
 		}
 		if !latest.Equal(p) {
-			return exitError, errors.New("the tailnet changed since the plan was shown; nothing was applied, run apply again")
+			return errors.New("the tailnet changed since the plan was shown; nothing was applied, run apply again")
 		}
 	}
 
@@ -265,27 +280,27 @@ func (a app) runApply(ctx context.Context, args []string) (int, error) {
 			fmt.Fprintf(&report, "applied  %s\n", r.Target)
 		case plan.Failed:
 			failed = true
-			fmt.Fprintf(&report, "FAILED   %s: %v\n", r.Target, r.Err)
+			fmt.Fprintf(&report, "FAILED   %s: %s\n", r.Target, describe(r.Err))
 		case plan.Pending:
 			fmt.Fprintf(&report, "skipped  %s\n", r.Target)
 		}
 	}
 	a.report("\n" + report.String())
 	if failed {
-		return exitError, errors.New("apply stopped at the first failure; a failed write may still have taken effect, so run plan to see what is left")
+		return errors.New("apply stopped at the first failure; a failed write may still have taken effect, so run plan to see what is left")
 	}
 
 	// Reading back proves the result instead of trusting the responses.
 	after, err := build(ctx, api, cfg)
 	if err != nil {
-		return exitError, fmt.Errorf("applied, but the result could not be verified: %w", err)
+		return fmt.Errorf("applied, but the result could not be verified: %w", err)
 	}
 	if !after.Empty() {
 		a.report("\nStill different after apply:\n" + after.Render())
-		return exitError, errors.New("the tailnet does not match the configuration after apply")
+		return errors.New("the tailnet does not match the configuration after apply")
 	}
 	a.report(fmt.Sprintf("\nApplied %d change(s). The tailnet matches the configuration.\n", p.Changes()))
-	return exitOK, nil
+	return nil
 }
 
 // report writes what a command did. By now the tailnet or the files have been

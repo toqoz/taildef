@@ -632,6 +632,27 @@ func TestTopLevelCommands(t *testing.T) {
 	wantContains(t, e.wantExit(exitError, "", "version", "-v"), "taildef version takes no arguments")
 }
 
+// An interrupt during a request is reported as that, without the address
+// the request went to.
+func TestCancelDuringARequestIsReportedPlainly(t *testing.T) {
+	e := newEnv(t)
+	e.importAll()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.server.BeforeRead = func(path string) { cancel() }
+	var out bytes.Buffer
+	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
+	code := a.run(ctx, []string{"plan", "-f", e.config()})
+	e.server.Settle()
+	if code != exitError {
+		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
+	}
+	wantContains(t, out.String(), "cancelled")
+	if strings.Contains(out.String(), "context canceled") || strings.Contains(out.String(), "http://") {
+		t.Errorf("the raw error is shown:\n%s", out.String())
+	}
+}
+
 func TestFlagErrorsAreShownOnce(t *testing.T) {
 	e := newEnv(t)
 	out := e.wantExit(exitError, "", "plan", "--nope")
