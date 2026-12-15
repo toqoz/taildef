@@ -89,6 +89,13 @@ func Parse(data []byte) (*Config, error) {
 	// written are rejected on the syntax tree, before decoding.
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
+		// The parser reports a tab as a character that cannot start a
+		// token, which does not say what to fix.
+		for i, l := range strings.Split(string(data), "\n") {
+			if indent := l[:len(l)-len(strings.TrimLeft(l, " \t"))]; strings.Contains(indent, "\t") {
+				return nil, fmt.Errorf("line %d: indent with spaces, not with tabs", i+1)
+			}
+		}
 		return nil, err
 	}
 	if err := checkNodes(&root); err != nil {
@@ -151,6 +158,9 @@ func checkNodes(n *yaml.Node) error {
 		seen := map[string]bool{}
 		for i := 0; i < len(n.Content); i += 2 {
 			key := n.Content[i]
+			if key.Tag == "!!merge" {
+				return fmt.Errorf("line %d: merge keys (<<) are not supported; write the keys out", key.Line)
+			}
 			if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
 				return fmt.Errorf("line %d: keys must be strings; quote the key if it looks like another type", key.Line)
 			}
@@ -215,7 +225,13 @@ func checkShape(n *yaml.Node, t reflect.Type, path string) error {
 			key := n.Content[i]
 			field, ok := fields[key.Value]
 			if !ok {
-				return fmt.Errorf("line %d: %s has no key %q; its keys are %s", key.Line, where, key.Value, strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
+				hint := "its keys are " + strings.Join(slices.Sorted(maps.Keys(fields)), ", ")
+				// A key under the wrong section is a common slip, and the
+				// list above would not show where it belongs.
+				if home := sectionOf(key.Value); home != "" && home != path {
+					hint = fmt.Sprintf("the key belongs under %s", home)
+				}
+				return fmt.Errorf("line %d: %s has no key %q; %s", key.Line, where, key.Value, hint)
 			}
 			if err := checkShape(n.Content[i+1], field, strings.TrimPrefix(path+"."+key.Value, ".")); err != nil {
 				return err
@@ -263,6 +279,32 @@ func checkShape(n *yaml.Node, t reflect.Type, path string) error {
 		}
 	}
 	return nil
+}
+
+// sectionOf returns the section of the configuration that has the key, or ""
+// if none or more than one has it.
+func sectionOf(key string) string {
+	found := ""
+	top := reflect.TypeFor[Config]()
+	for i := range top.NumField() {
+		section, _, _ := strings.Cut(top.Field(i).Tag.Get("yaml"), ",")
+		t := top.Field(i).Type
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.Kind() != reflect.Struct {
+			continue
+		}
+		for j := range t.NumField() {
+			if name, _, _ := strings.Cut(t.Field(j).Tag.Get("yaml"), ","); name == key {
+				if found != "" {
+					return ""
+				}
+				found = section
+			}
+		}
+	}
+	return found
 }
 
 var decimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)

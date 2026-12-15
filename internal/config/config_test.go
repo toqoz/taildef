@@ -99,7 +99,9 @@ func TestParseRejects(t *testing.T) {
 		"second document":    {head + "---\nservices: {}\n", "exactly one YAML document"},
 		"binary key":         {head + "services:\n  svc:web: {ports: [\"tcp:443\"]}\n  !!binary c3ZjOndlYg==: {}\n", "keys must be strings"},
 		"numeric key":        {head + "dns:\n  splitDNS:\n    1.5: [\"10.0.0.53\"]\n", "keys must be strings"},
-		"merge key":          {head + "dns:\n  <<: {magicDNS: true}\n", "keys must be strings"},
+		"merge key":          {head + "dns:\n  <<: {magicDNS: true}\n", "merge keys (<<) are not supported"},
+		"tab indentation":    {head + "dns:\n\tmagicDNS: true\n", "line 4: indent with spaces, not with tabs"},
+		"misplaced key":      {head + "settings:\n  magicDNS: true\n", `settings has no key "magicDNS"; the key belongs under dns`},
 		"wrong type":         {head + "settings:\n  httpsEnabled: 3\n", "write true or false"},
 	} {
 		t.Run(name, func(t *testing.T) {
