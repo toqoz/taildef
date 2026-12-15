@@ -49,6 +49,8 @@ type Server struct {
 	// with a service although Service does not list them.
 	ServiceExtra map[string]map[string]any
 
+	// Validated records the exact policy submitted for each validation.
+	Validated []string
 	// PolicyValidationError, when set, is returned by policy validation.
 	PolicyValidationError string
 	// EmptyResponses makes the reads listed in it answer with an empty JSON
@@ -227,6 +229,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/hujson")
 		io.WriteString(w, s.Policy)
 	case route == "POST /acl/validate":
+		s.Validated = append(s.Validated, string(body))
 		if s.PolicyValidationError != "" {
 			reply(w, map[string]any{"message": s.PolicyValidationError})
 		}

@@ -15,6 +15,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("version: 1\ntailnet: example.com\nprune: []\nservices: {}\n"))
 	f.Add([]byte("version: 1\ntailnet: example.com\nservices:\n  svc:web: {comment: \"\\xff\"}\n"))
 	f.Add([]byte("version: 1\ntailnet: example.com\nservices:\n  svc:web: {comment: !!binary aGVsbG8=}\n"))
+	f.Add([]byte("version: 1\ntailnet: example.com\nservices:\n  svc:web: {comment: \"\\tfirst\\nsecond\"}\n"))
 	f.Add([]byte("version: 1.0\ntailnet: \"-\"\ndns: {<<: {magicDNS: true}}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, err := Parse(data)

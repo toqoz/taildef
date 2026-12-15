@@ -389,10 +389,17 @@ func TestPartialFailureCanBeResumed(t *testing.T) {
 	e.edit("tailnet.yaml", "magicDNS: true", "magicDNS: false")
 	e.edit("tailnet.yaml", "account: ops@example.com", "account: new@example.com")
 	e.server.Fail = map[string]int{"POST /dns/preferences": http.StatusForbidden}
+	var attempts []string
+	e.server.BeforeWrite = func(method, path string) {
+		attempts = append(attempts, method+" "+path)
+	}
 
 	out := e.wantExit(exitError, "", "apply", "-f", e.config(), "--yes")
 	wantContains(t, out, "applied  settings", "FAILED   dns.magicDNS", "skipped  contacts.account")
 	e.wantWrites("PATCH /settings")
+	if !slices.Equal(attempts, []string{"PATCH /settings", "POST /dns/preferences"}) {
+		t.Errorf("write attempts including the failed request = %q", attempts)
+	}
 
 	// Once the cause is fixed, the next run applies only what is left.
 	e.server.Fail = nil
@@ -531,20 +538,23 @@ func TestApplyConvergesAfterALostResponse(t *testing.T) {
 		t.Fatalf("writes = %q, want at least one of each kind", routes)
 	}
 
-	for _, route := range routes {
+	for i, route := range routes {
 		t.Run(route, func(t *testing.T) {
 			e := everyOperation(t)
 			e.server.LoseResponse = []string{route}
 			out := e.wantExit(exitError, "", "apply", "--yes", "-f", e.config())
 			wantContains(t, out, "FAILED", "a failed write may still have taken effect")
 
+			// The failed request reached the server exactly once and no
+			// later operation ran. A fresh apply sends just the suffix.
+			if !slices.Equal(e.server.Writes, clean.server.Writes[:i+1]) {
+				t.Fatalf("writes through the lost response = %q, want %q", e.server.Writes, clean.server.Writes[:i+1])
+			}
 			e.server.LoseResponse = nil
 			e.server.Writes = nil
 			e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
-			for _, w := range e.server.Writes {
-				if strings.HasPrefix(w, route+" ") || w == route {
-					t.Errorf("the write that had taken effect was sent again: %q", w)
-				}
+			if !slices.Equal(e.server.Writes, clean.server.Writes[i+1:]) {
+				t.Errorf("writes on resume = %q, want %q", e.server.Writes, clean.server.Writes[i+1:])
 			}
 			wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
 		})
