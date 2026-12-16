@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toqoz/gopwt/v3/assert"
 	"github.com/toqoz/taildef/internal/tailnet"
 )
 
@@ -79,13 +80,9 @@ func TestParseNamesTheLineOfATab(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.in))
-			if err == nil {
-				t.Fatal("Parse succeeded")
-			}
+			assert.Require(t, err != nil)
 			if tc.line == 0 {
-				if strings.Contains(err.Error(), "tabs") {
-					t.Fatalf("error blames a tab: %v", err)
-				}
+				assert.Require(t, !strings.Contains(err.Error(), "tabs"))
 				return
 			}
 			if want := fmt.Sprintf(tab, tc.line); err.Error() != want {
@@ -108,9 +105,7 @@ func TestParseNamesTheLineOfATab(t *testing.T) {
 func TestParseReportsErrorsInAStableOrder(t *testing.T) {
 	in := []byte("version: 1\ntailnet: example.com\ncontacts: {account: a, support: b, security: c}\nservices: {z: {}, y: {}, x: {}}\ndns:\n  splitDNS: {c.example.com: [], b.example.com: [], a.example.com: []}\n")
 	_, first := Parse(in)
-	if first == nil {
-		t.Fatal("no error")
-	}
+	assert.Require(t, first != nil)
 	for range 20 {
 		if _, err := Parse(in); err.Error() != first.Error() {
 			t.Fatalf("the errors changed between runs:\n%v\n\n%v", first, err)
@@ -199,9 +194,7 @@ func TestLoadPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.PolicyHuJSON != "// comment\n{\"grants\": [],}\n" {
-		t.Errorf("policy was not read verbatim: %q", cfg.PolicyHuJSON)
-	}
+	assert.OK(t, cfg.PolicyHuJSON == "// comment\n{\"grants\": [],}\n")
 
 	write("policy.hujson", "{")
 	if _, err := Load(path); err == nil {

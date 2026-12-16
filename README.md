@@ -313,7 +313,7 @@ The API has no transactions. taildef runs the operations in a fixed order and st
 
 ```sh
 nix develop   # or use any Go toolchain that satisfies go.mod
-go test ./...
+go tool gopwt test ./...
 ```
 
 The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. `go test ./...` contacts no real tailnet.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toqoz/gopwt/v3/assert"
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
 )
@@ -31,9 +32,7 @@ func TestBuildSettingsPatchesOnlyChangedManagedFields(t *testing.T) {
 		Patch:   tailnet.Settings{DevicesKeyDurationDays: new(90)},
 		Changes: []fieldChange{{Name: "devicesKeyDurationDays", Old: "180", New: "90"}},
 	}}
-	if !reflect.DeepEqual(p.ops, want) {
-		t.Errorf("ops = %+v, want %+v", p.ops, want)
-	}
+	assert.OK(t, reflect.DeepEqual(p.ops, want))
 }
 
 func TestDiffSettingsCoversEveryField(t *testing.T) {
@@ -65,9 +64,7 @@ func TestDiffSettingsCoversEveryField(t *testing.T) {
 		if len(op.Changes) != 1 || op.Changes[0].Name != name {
 			t.Errorf("%s: changes = %+v, want this field alone; diffSettings must list every field of Settings", name, op.Changes)
 		}
-		if reflect.ValueOf(op.Patch).Field(i).IsNil() {
-			t.Errorf("%s: the change is not in the patch", name)
-		}
+		assert.OK(t, !reflect.ValueOf(op.Patch).Field(i).IsNil(), name)
 	}
 }
 
@@ -95,13 +92,9 @@ func TestDiffServicesCoversEveryField(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(p.ops) != 1 {
-			t.Fatalf("%s: ops = %+v, want one update; diffServices must compare every field of ServiceSpec", name, p.ops)
-		}
+		assert.Require(t, len(p.ops) == 1, name)
 		put, ok := p.ops[0].(servicePut)
-		if !ok {
-			t.Fatalf("%s: op = %T", name, p.ops[0])
-		}
+		assert.Require(t, ok, name)
 		if got := put.New.Differences(tailnet.Service{Name: "svc:web"}); len(got) != 1 || got[0] != name {
 			t.Errorf("%s: the update changes %q, want this field alone", name, got)
 		}
@@ -136,9 +129,7 @@ func TestBuildListOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Search path order is significant; port and tag order is not.
-	if len(p.ops) != 1 {
-		t.Fatalf("ops = %+v, want only the search path update", p.ops)
-	}
+	assert.Require(t, len(p.ops) == 1)
 	if _, ok := p.ops[0].(searchPathsUpdate); !ok {
 		t.Errorf("op = %T, want searchPathsUpdate", p.ops[0])
 	}
@@ -167,22 +158,16 @@ func TestBuildPrunesOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.ops) != 1 {
-		t.Fatalf("ops = %+v, want only the service update", p.ops)
-	}
+	assert.Require(t, len(p.ops) == 1)
 	put := p.ops[0].(servicePut)
-	if string(put.New.Other["future"]) != `{"a":1}` {
-		t.Errorf("other fields = %v, want them written back unchanged", put.New.Other)
-	}
+	assert.OK(t, string(put.New.Other["future"]) == `{"a":1}`)
 
 	cfg.Prune = []string{config.PruneSplitDNS, config.PruneServices}
 	p, err = Build(cfg, state)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.ops) != 3 {
-		t.Fatalf("ops = %+v, want a split DNS update, a service update and a delete", p.ops)
-	}
+	assert.Require(t, len(p.ops) == 3)
 	if split := p.ops[0].(splitDNSUpdate); !reflect.DeepEqual(split.Patch, map[string][]string{"other.example.com": nil}) {
 		t.Errorf("split DNS patch = %v, want only the undeclared domain removed", split.Patch)
 	}
@@ -206,9 +191,7 @@ func TestPlanEqualDoesNotDependOnHowAServiceWasRead(t *testing.T) {
 	}
 	a := read([]string{"tcp:443", "tcp:80"}, nil)
 	b := read([]string{"tcp:80", "tcp:443"}, []string{})
-	if !a.Equal(b) {
-		t.Errorf("plans for the same services differ")
-	}
+	assert.OK(t, a.Equal(b))
 	if c := read([]string{"tcp:443"}, nil); a.Equal(c) {
 		t.Errorf("plans for different services are equal")
 	}
@@ -236,9 +219,7 @@ func TestUnifiedDiff(t *testing.T) {
 	b := "1\n2\n3\n4\nfive\n6\n7\n8\n9\nten\n"
 	got := strings.Join(diffLines(a, b, 1), "\n")
 	want := "@@ -4 +4 @@\n  4\n- 5\n+ five\n  6\n@@ -9 +9 @@\n  9\n+ ten"
-	if got != want {
-		t.Errorf("diff:\n%s\nwant:\n%s", got, want)
-	}
+	assert.OK(t, got == want)
 	// A missing final newline is a visible difference.
 	if d := strings.Join(diffLines("{}\n", "{}", 0), "\n"); d != "@@ -1 +1 @@\n- {}\n+ {}  <- no newline at end of file" {
 		t.Errorf("diff of a removed final newline = %q", d)
@@ -266,9 +247,7 @@ func TestUnifiedDiffOfLargeInputsIsBounded(t *testing.T) {
 	big := lines(50000, "line ")
 	got := diffLines(big, strings.Replace(big, "line 25000\n", "changed\n", 1), 1)
 	want := []string{"@@ -25000 +25000 @@", "  line 24999", "- line 25000", "+ changed", "  line 25001"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("diff = %q, want %q", got, want)
-	}
+	assert.OK(t, reflect.DeepEqual(got, want))
 	// Two unrelated large files are shown as replaced, without a table.
 	if _, whole := unifiedDiff(lines(5000, "a "), lines(5000, "b "), 0); !whole {
 		t.Errorf("a part too large to align was not reported as shown whole")

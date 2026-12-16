@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/tailscale/hujson"
+	"github.com/toqoz/gopwt/v3/assert"
 )
 
 // FuzzUnifiedDiff checks that the diff turns a into b: every hunk starts at
@@ -21,9 +22,7 @@ func FuzzUnifiedDiff(f *testing.F) {
 	f.Add("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n", "one\ntwo\nthree\nfour\nFIVE\nsix\nseven\neight\nnine\nten\n")
 	f.Fuzz(func(t *testing.T, a, b string) {
 		lines := diffLines(a, b, 3)
-		if (len(lines) == 0) != (a == b) {
-			t.Fatalf("unifiedDiff(%q, %q) = %q; the diff must be empty exactly when both sides are equal", a, b, lines)
-		}
+		assert.Require(t, (len(lines) == 0) == (a == b))
 		// shown is how the diff prints one line of the input.
 		shown := func(l string) string {
 			text, terminated := strings.CutSuffix(l, "\n")
@@ -72,13 +71,9 @@ func FuzzUnifiedDiff(f *testing.F) {
 				j++
 			}
 		}
-		if len(x)-i != len(y)-j {
-			t.Fatalf("unifiedDiff(%q, %q) = %q; the texts differ in length after the last hunk", a, b, lines)
-		}
+		assert.Require(t, len(x)-i == len(y)-j)
 		for ; i < len(x); i, j = i+1, j+1 {
-			if x[i] != y[j] {
-				t.Fatalf("unifiedDiff(%q, %q) = %q; a changed line is after the last hunk", a, b, lines)
-			}
+			assert.Require(t, x[i] == y[j])
 		}
 	})
 }
@@ -116,8 +111,6 @@ func FuzzPolicyKey(f *testing.F) {
 		}
 		v.Format()
 		stored := string(v.Pack())
-		if policyKey(src) != policyKey(stored) {
-			t.Errorf("the key of %q differs from the key of its standard format %q:\n%q\n%q", src, stored, policyKey(src), policyKey(stored))
-		}
+		assert.OK(t, policyKey(src) == policyKey(stored))
 	})
 }

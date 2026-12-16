@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/tailscale/hujson"
+	"github.com/toqoz/gopwt/v3/assert"
 
 	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
@@ -52,17 +53,13 @@ func TestSmoke(t *testing.T) {
 	want := func(t *testing.T, code int, args ...string) string {
 		t.Helper()
 		got, out := run(t, args...)
-		if got != code {
-			t.Fatalf("taildef %s: exit %d, want %d\n%s", strings.Join(args, " "), got, code, out)
-		}
+		assert.Require(t, got == code, out)
 		return out
 	}
 	contains := func(t *testing.T, out string, subs ...string) {
 		t.Helper()
 		for _, sub := range subs {
-			if !strings.Contains(out, sub) {
-				t.Errorf("output does not contain %q:\n%s", sub, out)
-			}
+			assert.OK(t, strings.Contains(out, sub))
 		}
 	}
 
@@ -119,9 +116,7 @@ func TestSmoke(t *testing.T) {
 		t.Helper()
 		before := read(t, path)
 		after := f(before)
-		if after == before {
-			t.Fatalf("the edit did not change %s:\n%s", filepath.Base(path), before)
-		}
+		assert.Require(t, after != before)
 		write(t, path, after)
 	}
 	// applyAndVerify applies the working copy and checks that a new plan is
@@ -177,9 +172,7 @@ func TestSmoke(t *testing.T) {
 		})
 		out := want(t, 0, "apply", "--yes", "-f", config)
 		contains(t, out, `["1.1.1.1","9.9.9.9"] -> ["9.9.9.9","1.1.1.1"]`, "- taildef-smoke.example.com", "+ taildef-smoke-2.example.com")
-		if strings.Contains(out, "dns.searchPaths") {
-			t.Errorf("an unchanged key was written:\n%s", out)
-		}
+		assert.OK(t, !strings.Contains(out, "dns.searchPaths"))
 		contains(t, want(t, 0, "plan", "-f", config), "No changes")
 	})
 
