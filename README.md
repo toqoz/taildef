@@ -316,6 +316,8 @@ nix develop   # or use any Go toolchain that satisfies go.mod
 go tool gopwt test ./...
 ```
 
+For `go test -toolexec` and editor setup, see [Running tests in the gopwt README](https://github.com/toqoz/gopwt#running-tests).
+
 The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. `go test ./...` contacts no real tailnet.
 
 The smoke test runs taildef as a separate process against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing and that nothing else changes during the run. The test prunes services and split DNS domains, so it also deletes one that another person or tool adds while it runs. The test stops before it changes anything if the tailnet already has a service named `svc:taildef-smoke`.
