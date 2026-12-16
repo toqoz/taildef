@@ -478,11 +478,12 @@ func TestPlanGolden(t *testing.T) {
 		}
 		return
 	}
-	want, err := os.ReadFile(golden)
+	data, err := os.ReadFile(golden)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assert.OK(t, got == string(want))
+	want := string(data)
+	assert.OK(t, got == want, "If the plan change is intended, run the test with -update.")
 }
 
 // The tests below fix what the tool promises as a whole, on the plan that

@@ -109,7 +109,7 @@ func start(t *testing.T) (server *faketailscale.Server, apply *exec.Cmd, stdin i
 	}()
 	select {
 	case ok := <-prompted:
-		assert.Require(t, ok)
+		assert.Require(t, ok, "apply exited without prompting")
 	case <-time.After(10 * time.Second):
 		t.Fatal("no prompt")
 	}

@@ -21,7 +21,7 @@
           version = self.shortRev or self.dirtyShortRev or "dev";
           src = self;
           # Update this hash whenever go.mod or go.sum changes.
-          vendorHash = "sha256-2UgZzg8eKJ1ptdZh55Rs1WmLqtG96ynLibWy7gqHddw=";
+          vendorHash = "sha256-ZL3YMPXi/Bw6mfUI21TGAGdkXFJuqc7H33H048+9Dl8=";
           subPackages = [ "cmd/taildef" ];
           ldflags = [ "-X main.version=${version}" ];
           meta = {

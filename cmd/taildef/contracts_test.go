@@ -141,7 +141,9 @@ func TestImportRollsBackOnlyItsOwnFile(t *testing.T) {
 		}
 	}
 	e.wantExit(exitError, "", "import", "--tailnet", e.server.Tailnet, "--out", e.dir)
-	assert.Require(t, createErr == nil)
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
 	if _, err := os.Stat(e.config()); !os.IsNotExist(err) {
 		t.Errorf("tailnet.yaml was not rolled back: %v", err)
 	}

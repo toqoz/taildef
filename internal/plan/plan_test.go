@@ -92,9 +92,11 @@ func TestDiffServicesCoversEveryField(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assert.Require(t, len(p.ops) == 1, name)
+		assert.Require(t, len(p.ops) == 1, name+": diffServices must compare every field of ServiceSpec")
 		put, ok := p.ops[0].(servicePut)
-		assert.Require(t, ok, name)
+		if !ok {
+			t.Fatalf("%s: got %T, want servicePut", name, p.ops[0])
+		}
 		if got := put.New.Differences(tailnet.Service{Name: "svc:web"}); len(got) != 1 || got[0] != name {
 			t.Errorf("%s: the update changes %q, want this field alone", name, got)
 		}
