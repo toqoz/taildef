@@ -184,7 +184,7 @@ func TestInterruptDuringApplyFinishesTheStartedWrite(t *testing.T) {
 	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	code := a.run(ctx, []string{"apply", "--yes", "-f", e.config()})
 	e.server.Settle()
-	assert.Require(t, code == exitError)
+	assert.Require(t, code == exitError, out.String())
 	wantContains(t, out.String(), "applied  settings", "skipped  dns.magicDNS", "interrupted; the operations marked applied were written")
 	e.wantWrites("PATCH /settings")
 	assert.OK(t, e.server.Settings["httpsEnabled"] == false)

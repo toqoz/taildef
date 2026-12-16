@@ -660,7 +660,7 @@ func TestInterruptAfterTheWritesIsNotReportedAsCancelled(t *testing.T) {
 	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	code := a.run(ctx, []string{"apply", "--yes", "-f", e.config()})
 	e.server.Settle()
-	assert.Require(t, code == exitError)
+	assert.Require(t, code == exitError, out.String())
 	wantContains(t, out.String(), "applied  dns.magicDNS", "interrupted; the operations marked applied were written and not verified")
 	assert.OK(t, !strings.Contains(out.String(), "nothing was changed"))
 }
@@ -688,7 +688,7 @@ func TestCancelDuringARequestIsReportedPlainly(t *testing.T) {
 	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	code := a.run(ctx, []string{"plan", "-f", e.config()})
 	e.server.Settle()
-	assert.Require(t, code == exitError)
+	assert.Require(t, code == exitError, out.String())
 	wantContains(t, out.String(), "cancelled")
 	if strings.Contains(out.String(), "context canceled") || strings.Contains(out.String(), "http://") {
 		t.Errorf("the raw error is shown:\n%s", out.String())
