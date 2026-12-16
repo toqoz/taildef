@@ -316,14 +316,6 @@ nix develop   # or use any Go toolchain that satisfies go.mod
 go tool gopwt test ./...
 ```
 
-To get the same assertion diagnostics with `go test`, use the compiler wrapper pinned in `go.mod`:
-
-```sh
-go test -toolexec="$(go tool -n gopwt)" ./...
-```
-
-For an editor that invokes `go test`, set its project test flags to `-toolexec=gopwt` if the pinned wrapper is on the editor's PATH. Otherwise, run `go tool -n gopwt` in the module directory and use the printed path as the flag value. Refresh that path after a toolchain or gopwt update.
-
 The tests run the real CLI and the real API client against an in-memory fake of the Tailscale API. `go test ./...` contacts no real tailnet.
 
 The smoke test runs taildef as a separate process against a real tailnet. It changes the policy file, settings, DNS, and services of that tailnet, and then restores them. Run it only against a tailnet that exists for testing and that nothing else changes during the run. The test prunes services and split DNS domains, so it also deletes one that another person or tool adds while it runs. The test stops before it changes anything if the tailnet already has a service named `svc:taildef-smoke`.
