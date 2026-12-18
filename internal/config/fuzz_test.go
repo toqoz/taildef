@@ -3,6 +3,8 @@ package config
 import (
 	"reflect"
 	"testing"
+
+	"github.com/toqoz/gopwt/v3/assert"
 )
 
 // FuzzParse checks that a file is either rejected or read into a
@@ -30,8 +32,6 @@ func FuzzParse(f *testing.F) {
 		if err != nil {
 			t.Fatalf("the written configuration is rejected: %v\n%s", err, out)
 		}
-		if !reflect.DeepEqual(cfg, again) {
-			t.Errorf("the configuration changed when written and read again:\n%s", out)
-		}
+		assert.OK(t, reflect.DeepEqual(cfg, again))
 	})
 }

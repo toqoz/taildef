@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/toqoz/gopwt/v3/assert"
 	"github.com/toqoz/taildef/internal/faketailscale"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
@@ -33,14 +34,10 @@ func TestCommandsValidateTheLocalPolicy(t *testing.T) {
 			}
 			args := append([]string{tc.command, "-f", e.config()}, tc.args...)
 			e.wantExit(tc.want, "", args...)
-			if !slices.Equal(e.server.Validated, []string{policy}) {
-				t.Errorf("validated %q, want the local file exactly once", e.server.Validated)
-			}
+			assert.OK(t, slices.Equal(e.server.Validated, []string{policy}))
 			if tc.command == "apply" {
 				e.wantWrites("POST /acl")
-				if e.server.Writes[0] != "POST /acl "+policy {
-					t.Errorf("wrote a different policy: %q", e.server.Writes)
-				}
+				assert.OK(t, e.server.Writes[0] == "POST /acl "+policy)
 			} else {
 				e.wantWrites()
 			}
@@ -92,9 +89,7 @@ func TestUpdatingOneServiceFieldPreservesTheOthers(t *testing.T) {
 			if len(got.Tags) == 0 {
 				got.Tags = nil
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Errorf("stored service = %+v, want %+v", got, want)
-			}
+			assert.OK(t, reflect.DeepEqual(got, want))
 		})
 	}
 }
@@ -191,14 +186,10 @@ func TestInterruptDuringApplyFinishesTheStartedWrite(t *testing.T) {
 	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	code := a.run(ctx, []string{"apply", "--yes", "-f", e.config()})
 	e.server.Settle()
-	if code != exitError {
-		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
-	}
+	assert.Require(t, code == exitError, out.String())
 	wantContains(t, out.String(), "applied  settings", "skipped  dns.magicDNS", "interrupted; the operations marked applied were written")
 	e.wantWrites("PATCH /settings")
-	if e.server.Settings["httpsEnabled"] != false {
-		t.Errorf("the write that had started did not take effect")
-	}
+	assert.OK(t, e.server.Settings["httpsEnabled"] == false)
 }
 
 type panickingWriter struct{}

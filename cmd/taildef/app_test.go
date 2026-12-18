@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/toqoz/gopwt/v3/assert"
 	"github.com/toqoz/taildef/internal/faketailscale"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
@@ -67,9 +68,7 @@ func (e *env) edit(name, from, to string) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if !strings.Contains(string(data), from) {
-		e.t.Fatalf("%s does not contain %q:\n%s", name, from, data)
-	}
+	assert.Require(e.t, strings.Contains(string(data), from), name)
 	if err := os.WriteFile(path, []byte(strings.Replace(string(data), from, to, 1)), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
@@ -78,31 +77,23 @@ func (e *env) edit(name, from, to string) {
 func (e *env) wantExit(want int, stdin string, args ...string) string {
 	e.t.Helper()
 	code, out := e.run(stdin, args...)
-	if code != want {
-		e.t.Fatalf("taildef %s: exit %d, want %d\n%s", strings.Join(args, " "), code, want, out)
-	}
+	assert.Require(e.t, code == want, out)
 	return out
 }
 
 func (e *env) wantWrites(want ...string) {
 	e.t.Helper()
 	got := e.server.Writes
-	if len(got) != len(want) {
-		e.t.Fatalf("writes = %q, want %q", got, want)
-	}
+	assert.Require(e.t, len(got) == len(want))
 	for i := range want {
-		if !strings.HasPrefix(got[i], want[i]) {
-			e.t.Fatalf("writes[%d] = %q, want prefix %q", i, got[i], want[i])
-		}
+		assert.Require(e.t, strings.HasPrefix(got[i], want[i]))
 	}
 }
 
 func wantContains(t *testing.T, out string, subs ...string) {
 	t.Helper()
 	for _, sub := range subs {
-		if !strings.Contains(out, sub) {
-			t.Errorf("output does not contain %q:\n%s", sub, out)
-		}
+		assert.OK(t, strings.Contains(out, sub))
 	}
 }
 
@@ -114,9 +105,7 @@ func TestImportThenPlanIsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(policy) != e.server.Policy {
-		t.Errorf("imported policy differs from the stored one, comments included:\n%s", policy)
-	}
+	assert.OK(t, string(policy) == e.server.Policy)
 
 	out := e.wantExit(exitOK, "", "plan", "-f", e.config())
 	wantContains(t, out, "Tailnet: example.com", "No changes")
@@ -179,9 +168,7 @@ func TestApplySendsOnlyTheChangeAndIsIdempotent(t *testing.T) {
 	if got := e.server.Writes; len(got) != 1 || got[0] != `PATCH /settings {"httpsEnabled":false}` {
 		t.Fatalf("writes = %q, want only the changed setting", got)
 	}
-	if e.server.Settings["httpsEnabled"] != false {
-		t.Errorf("httpsEnabled was not updated")
-	}
+	assert.OK(t, e.server.Settings["httpsEnabled"] == false)
 
 	e.wantExit(exitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites("PATCH /settings")
@@ -279,9 +266,7 @@ func TestPlanShowsControlCharactersEscaped(t *testing.T) {
 	e.edit("policy.hujson", "// Example policy.", "// Example policy.\x1b[1A\x1b[2K\u202e\u200b\U000e00677")
 	out := e.wantExit(exitDiff, "", "plan", "-f", e.config())
 	wantContains(t, out, `\u001b[1A\u001b[2K\u202e\u200b\U000e00677`)
-	if strings.ContainsAny(out, "\x1b\u202e\u200b\U000e0067") {
-		t.Errorf("the plan contains a raw control or format character:\n%q", out)
-	}
+	assert.OK(t, !strings.ContainsAny(out, "\x1b\u202e\u200b\U000e0067"))
 }
 
 func TestOAuthClientAuthenticatesEveryRequest(t *testing.T) {
@@ -336,9 +321,7 @@ func TestPolicyChange(t *testing.T) {
 
 	e.wantExit(exitOK, "", "apply", "-f", e.config(), "--yes")
 	e.wantWrites("POST /acl")
-	if !strings.Contains(e.server.Policy, "for now") {
-		t.Errorf("policy was not stored with its comments:\n%s", e.server.Policy)
-	}
+	assert.OK(t, strings.Contains(e.server.Policy, "for now"))
 }
 
 func TestImportRejectsAnUnreadablePolicy(t *testing.T) {
@@ -377,9 +360,7 @@ func TestPolicyConflictIsNotOverwritten(t *testing.T) {
 	}
 	out := e.wantExit(exitError, "", "apply", "-f", e.config(), "--yes")
 	wantContains(t, out, "FAILED   policy", "modified concurrently")
-	if e.server.Policy != "{}" {
-		t.Errorf("the concurrent policy change was overwritten")
-	}
+	assert.OK(t, e.server.Policy == "{}")
 }
 
 func TestPartialFailureCanBeResumed(t *testing.T) {
@@ -397,9 +378,7 @@ func TestPartialFailureCanBeResumed(t *testing.T) {
 	out := e.wantExit(exitError, "", "apply", "-f", e.config(), "--yes")
 	wantContains(t, out, "applied  settings", "FAILED   dns.magicDNS", "skipped  contacts.account")
 	e.wantWrites("PATCH /settings")
-	if !slices.Equal(attempts, []string{"PATCH /settings", "POST /dns/preferences"}) {
-		t.Errorf("write attempts including the failed request = %q", attempts)
-	}
+	assert.OK(t, slices.Equal(attempts, []string{"PATCH /settings", "POST /dns/preferences"}))
 
 	// Once the cause is fixed, the next run applies only what is left.
 	e.server.Fail = nil
@@ -499,13 +478,12 @@ func TestPlanGolden(t *testing.T) {
 		}
 		return
 	}
-	want, err := os.ReadFile(golden)
+	data, err := os.ReadFile(golden)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
-		t.Errorf("the plan differs from %s; if the change is intended, run the test with -update\n--- got\n%s\n--- want\n%s", golden, got, want)
-	}
+	want := string(data)
+	assert.OK(t, got == want, "If the plan change is intended, run the test with -update.")
 }
 
 // The tests below fix what the tool promises as a whole, on the plan that
@@ -534,9 +512,7 @@ func TestApplyConvergesAfterALostResponse(t *testing.T) {
 		fields := strings.Fields(w)
 		routes = append(routes, fields[0]+" "+fields[1])
 	}
-	if len(routes) < 9 {
-		t.Fatalf("writes = %q, want at least one of each kind", routes)
-	}
+	assert.Require(t, len(routes) >= 9)
 
 	for i, route := range routes {
 		t.Run(route, func(t *testing.T) {
@@ -547,15 +523,11 @@ func TestApplyConvergesAfterALostResponse(t *testing.T) {
 
 			// The failed request reached the server exactly once and no
 			// later operation ran. A fresh apply sends just the suffix.
-			if !slices.Equal(e.server.Writes, clean.server.Writes[:i+1]) {
-				t.Fatalf("writes through the lost response = %q, want %q", e.server.Writes, clean.server.Writes[:i+1])
-			}
+			assert.Require(t, slices.Equal(e.server.Writes, clean.server.Writes[:i+1]))
 			e.server.LoseResponse = nil
 			e.server.Writes = nil
 			e.wantExit(exitOK, "", "apply", "--yes", "-f", e.config())
-			if !slices.Equal(e.server.Writes, clean.server.Writes[i+1:]) {
-				t.Errorf("writes on resume = %q, want %q", e.server.Writes, clean.server.Writes[i+1:])
-			}
+			assert.OK(t, slices.Equal(e.server.Writes, clean.server.Writes[i+1:]))
 			wantContains(t, e.wantExit(exitOK, "", "plan", "-f", e.config()), "No changes")
 		})
 	}
@@ -689,13 +661,9 @@ func TestInterruptAfterTheWritesIsNotReportedAsCancelled(t *testing.T) {
 	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	code := a.run(ctx, []string{"apply", "--yes", "-f", e.config()})
 	e.server.Settle()
-	if code != exitError {
-		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
-	}
+	assert.Require(t, code == exitError, out.String())
 	wantContains(t, out.String(), "applied  dns.magicDNS", "interrupted; the operations marked applied were written and not verified")
-	if strings.Contains(out.String(), "nothing was changed") {
-		t.Errorf("the apply claims that nothing was changed:\n%s", out.String())
-	}
+	assert.OK(t, !strings.Contains(out.String(), "nothing was changed"))
 }
 
 func TestTopLevelCommands(t *testing.T) {
@@ -721,9 +689,7 @@ func TestCancelDuringARequestIsReportedPlainly(t *testing.T) {
 	a := app{stdin: strings.NewReader(""), stdout: &out, stderr: &out, opts: tsapi.Options{BaseURL: e.url, APIKey: e.apiKey}}
 	code := a.run(ctx, []string{"plan", "-f", e.config()})
 	e.server.Settle()
-	if code != exitError {
-		t.Fatalf("exit %d, want %d\n%s", code, exitError, out.String())
-	}
+	assert.Require(t, code == exitError, out.String())
 	wantContains(t, out.String(), "cancelled")
 	if strings.Contains(out.String(), "context canceled") || strings.Contains(out.String(), "http://") {
 		t.Errorf("the raw error is shown:\n%s", out.String())
@@ -763,9 +729,7 @@ func TestImportDoesNotDependOnTheOrderTheAPIAnswersIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(a) != string(b) {
-		t.Errorf("the same tailnet was imported as two different files:\n%s\n---\n%s", a, b)
-	}
+	assert.OK(t, string(a) == string(b))
 }
 
 func TestServices(t *testing.T) {
@@ -858,9 +822,7 @@ func TestSettingsMissingFromTheResponseAreNotInvented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "httpsEnabled") {
-		t.Errorf("a setting the API did not return was imported:\n%s", data)
-	}
+	assert.OK(t, !strings.Contains(string(data), "httpsEnabled"))
 	e.wantExit(exitOK, "", "plan", "-f", e.config())
 
 	// Managing it anyway cannot be compared, so it fails instead of guessing.
@@ -1072,9 +1034,7 @@ func TestSettingsTheCredentialsMayNotReadAreNotInvented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "aclsExternalLink") {
-		t.Errorf("an unreadable setting was imported as empty:\n%s", data)
-	}
+	assert.OK(t, !strings.Contains(string(data), "aclsExternalLink"))
 }
 
 func TestPlanCountsAndShowsEachSetting(t *testing.T) {

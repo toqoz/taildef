@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toqoz/gopwt/v3/assert"
 	"github.com/toqoz/taildef/internal/tailnet"
 	"github.com/toqoz/taildef/internal/tsapi"
 )
@@ -53,9 +54,7 @@ func TestCancellingEndsAnOAuthTokenRequest(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Error("a request without a token succeeded")
-		}
+		assert.OK(t, err != nil)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the request did not end after the context was cancelled")
 	}
@@ -89,9 +88,7 @@ func TestServicesAreNormalized(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"svc:db  ", "svc:web tcp:443,tcp:80 tag:a,tag:b"}
-	if !slices.Equal(got, want) {
-		t.Errorf("services = %q, want %q", got, want)
-	}
+	assert.OK(t, slices.Equal(got, want))
 }
 
 // The same name can be spelled in more than one way in JSON.
@@ -158,12 +155,8 @@ func TestWorkloadIdentityExchangesTheIDToken(t *testing.T) {
 	if settings.HTTPSEnabled == nil || !*settings.HTTPSEnabled {
 		t.Errorf("settings = %+v", settings)
 	}
-	if exchanged != "client-id "+idToken {
-		t.Errorf("exchanged %q", exchanged)
-	}
-	if authorized != "Bearer exchanged-token" {
-		t.Errorf("the request carried %q", authorized)
-	}
+	assert.OK(t, exchanged == "client-id "+idToken)
+	assert.OK(t, authorized == "Bearer exchanged-token")
 }
 
 // A read that the server refuses for the moment is sent again, with each kind
@@ -220,9 +213,7 @@ func TestTemporaryFailuresOfReadsAreRetried(t *testing.T) {
 				_, err = api.Settings(ctx)
 				if opts.IDToken != "" {
 					// The first token request failed and was not sent again.
-					if err == nil {
-						t.Fatal("a token request was retried")
-					}
+					assert.Require(t, err != nil)
 					_, err = api.Settings(ctx)
 				}
 				if err != nil {
@@ -241,9 +232,7 @@ func TestTemporaryFailuresOfReadsAreRetried(t *testing.T) {
 					"GET /api/v2/tailnet/example.com/dns/split-dns": 3,
 					"PATCH /api/v2/tailnet/example.com/settings":    1,
 				} {
-					if seen[key] != want {
-						t.Errorf("%s was sent %d time(s), want %d", key, seen[key], want)
-					}
+					assert.OK(t, seen[key] == want)
 				}
 				if n := seen["POST /api/v2/oauth/token-exchange"]; opts.IDToken != "" && n != 2 {
 					t.Errorf("the ID token was exchanged %d time(s), want 2", n)

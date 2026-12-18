@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/toqoz/gopwt/v3/assert"
 )
 
 func TestServiceDifferences(t *testing.T) {
@@ -19,12 +21,10 @@ func TestServiceDifferences(t *testing.T) {
 		"field added":       {Service{Name: "svc:web", Comment: "c", Ports: base.Ports, Tags: base.Tags, Other: map[string]json.RawMessage{"addrs": base.Other["addrs"], "lastSeen": json.RawMessage(`1`)}}, []string{"lastSeen"}},
 		"field removed":     {Service{Name: "svc:web", Comment: "c", Ports: base.Ports, Tags: base.Tags}, []string{"addrs"}},
 	} {
-		if got := base.Differences(tc.other); !slices.Equal(got, tc.want) {
-			t.Errorf("%s: differences = %q, want %q", name, got, tc.want)
-		}
+		got := base.Differences(tc.other)
+		assert.OK(t, slices.Equal(got, tc.want), name)
 	}
 	// A missing list is an empty one.
-	if got := (Service{Name: "svc:x"}).Differences(Service{Name: "svc:x", Ports: []string{}, Tags: []string{}}); len(got) != 0 {
-		t.Errorf("nil and empty lists differ: %q", got)
-	}
+	got := (Service{Name: "svc:x"}).Differences(Service{Name: "svc:x", Ports: []string{}, Tags: []string{}})
+	assert.OK(t, len(got) == 0)
 }

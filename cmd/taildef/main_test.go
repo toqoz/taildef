@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/toqoz/gopwt/v3/assert"
 	"github.com/toqoz/taildef/internal/faketailscale"
 )
 
@@ -108,9 +109,7 @@ func start(t *testing.T) (server *faketailscale.Server, apply *exec.Cmd, stdin i
 	}()
 	select {
 	case ok := <-prompted:
-		if !ok {
-			t.Fatal("apply exited without prompting")
-		}
+		assert.Require(t, ok, "apply exited without prompting")
 	case <-time.After(10 * time.Second):
 		t.Fatal("no prompt")
 	}
@@ -151,12 +150,8 @@ func TestSignalAtThePrompt(t *testing.T) {
 			if code := exitCode(t, apply); code != 1 {
 				t.Errorf("exit code %d, want 1 (-1 means killed by the signal)", code)
 			}
-			if !strings.Contains(stderr.String(), "apply cancelled") {
-				t.Errorf("stderr does not say that the apply was cancelled:\n%s", stderr)
-			}
-			if len(server.Writes) != 0 {
-				t.Errorf("writes after a cancelled prompt: %q", server.Writes)
-			}
+			assert.OK(t, strings.Contains(stderr.String(), "apply cancelled"))
+			assert.OK(t, len(server.Writes) == 0)
 		})
 	}
 }
@@ -172,12 +167,8 @@ func TestClosedStdoutDoesNotHideWhatWasApplied(t *testing.T) {
 	if code := exitCode(t, apply); code != 0 {
 		t.Errorf("exit code %d, want 0 (-1 means killed by a signal)\n%s", code, stderr)
 	}
-	if len(server.Writes) != 1 {
-		t.Fatalf("writes = %q, want the one change", server.Writes)
-	}
+	assert.Require(t, len(server.Writes) == 1)
 	for _, want := range []string{"applied  dns.magicDNS", "The tailnet matches everything the file manages"} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("stderr does not contain %q:\n%s", want, stderr)
-		}
+		assert.OK(t, strings.Contains(stderr.String(), want))
 	}
 }
