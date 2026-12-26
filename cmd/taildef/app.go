@@ -50,7 +50,11 @@ func describe(err error) string {
 // when there is none.
 func load(file string) (*config.Config, error) {
 	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("no configuration file at %s; pass -f FILE, or create one with \"taildef import --tailnet NAME --out DIR\"", file)
+		// The placeholders in the command need a name a reader can fill
+		// in: a tailnet has a domain, a generated name, or a display name,
+		// and none of them is something to guess from the error alone.
+		return nil, fmt.Errorf("no configuration file at %s\n"+
+			"create one with \"taildef import --tailnet NAME --out DIR\", where NAME is the tailnet name that the admin console shows, either the domain, the generated name such as tail1234.ts.net, or the display name, and DIR is where to write the file; to read a file at another path, pass -f FILE", file)
 	}
 	return config.Load(file)
 }

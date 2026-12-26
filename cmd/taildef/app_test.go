@@ -632,7 +632,7 @@ func TestPlanNotesWhatIsKeptWithoutPrune(t *testing.T) {
 func TestMissingConfigurationFileSaysHowToGetOne(t *testing.T) {
 	e := newEnv(t)
 	out := e.wantExit(exitError, "", "plan", "-f", filepath.Join(e.dir, "nope.yaml"))
-	wantContains(t, out, "no configuration file at", "nope.yaml", "pass -f FILE", "taildef import")
+	wantContains(t, out, "no configuration file at", "nope.yaml", "taildef import", "admin console", "generated name such as tail1234.ts.net", "display name", "-f FILE")
 }
 
 func TestValidateSaysWhatItChecked(t *testing.T) {

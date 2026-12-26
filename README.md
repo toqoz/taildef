@@ -72,7 +72,7 @@ nix profile install github:toqoz/taildef
    taildef import --tailnet example.com --out .
    ```
 
-   `example.com` stands for the name of your tailnet. A tailnet without a custom domain has a name such as `tail1234.ts.net`, which the DNS page of the admin console shows.
+   `example.com` stands for the name of your tailnet. The admin console shows it: a custom domain, a generated name such as `tail1234.ts.net`, or a display name. taildef sends the name as part of the URL, so it accepts only letters, digits, and `.`, `-`, `_`, `@`; a display name with a space or another character is refused, and the domain or the generated name still works.
 
    `taildef import` writes `tailnet.yaml` and `policy.hujson`. It reads every section, and it writes no file if it cannot read one of them. If your credentials cannot read every section, limit the import, for example with `--sections policy,dns`.
 
