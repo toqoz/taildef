@@ -114,6 +114,25 @@ func TestImportThenPlanIsEmpty(t *testing.T) {
 	e.wantWrites()
 }
 
+// The import writes where plan reads by default, so that the two commands
+// name the same place in the same way. -o is the shorthand for --out.
+func TestImportWritesToTheCurrentDirectoryByDefault(t *testing.T) {
+	e := newEnv(t)
+	t.Chdir(e.dir)
+	e.wantExit(exitOK, "", "import", "--tailnet", e.server.Tailnet)
+	for _, name := range []string{"tailnet.yaml", "policy.hujson"} {
+		if _, err := os.Stat(filepath.Join(e.dir, name)); err != nil {
+			t.Errorf("%s was not written to the current directory: %v", name, err)
+		}
+	}
+
+	other := t.TempDir()
+	e.wantExit(exitOK, "", "import", "--tailnet", e.server.Tailnet, "-o", other)
+	if _, err := os.Stat(filepath.Join(other, "tailnet.yaml")); err != nil {
+		t.Errorf("-o did not choose the directory: %v", err)
+	}
+}
+
 func TestImportOnlyWritesNewFiles(t *testing.T) {
 	e := newEnv(t)
 	e.importAll()

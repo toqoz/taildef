@@ -20,13 +20,14 @@ var allSections = []string{"policy", "settings", "dns", "contacts", "services"}
 func (a app) runImport(ctx context.Context, args []string) error {
 	fs := a.flags("import")
 	name := fs.String("tailnet", "", "name of the tailnet to import (required)")
-	out := fs.String("out", "", "directory to write tailnet.yaml and policy.hujson to (required)")
+	out := fs.String("out", ".", "directory to write tailnet.yaml and policy.hujson to")
+	fs.StringVar(out, "o", ".", "shorthand for --out")
 	sectionsFlag := fs.String("sections", strings.Join(allSections, ","), "comma-separated sections to import")
 	if err := a.parse(fs, args); err != nil {
 		return err
 	}
-	if *name == "" || *out == "" {
-		return errors.New("--tailnet and --out are required")
+	if *name == "" {
+		return errors.New("--tailnet is required; use the name that the admin console shows")
 	}
 	sections := strings.Split(*sectionsFlag, ",")
 	for i, s := range sections {

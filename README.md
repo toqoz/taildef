@@ -69,12 +69,12 @@ nix profile install github:toqoz/taildef
 2. Import the current state of the tailnet into an empty directory.
 
    ```sh
-   taildef import --tailnet example.com --out .
+   taildef import --tailnet example.com
    ```
 
    `example.com` stands for the name of your tailnet. The admin console shows it: a custom domain, a generated name such as `tail1234.ts.net`, or a display name. taildef sends the name as part of the URL, so it accepts only letters, digits, and `.`, `-`, `_`, `@`; a display name with a space or another character is refused, and the domain or the generated name still works.
 
-   `taildef import` writes `tailnet.yaml` and `policy.hujson`. It reads every section, and it writes no file if it cannot read one of them. If your credentials cannot read every section, limit the import, for example with `--sections policy,dns`.
+   The import writes `tailnet.yaml` and `policy.hujson`. It reads every section, and it writes no file if it cannot read one of them. If your credentials cannot read every section, limit the import, for example with `--sections policy,dns`.
 
 3. Run a plan. Until you edit the files, the plan reports no changes.
 
@@ -233,7 +233,7 @@ taildef cannot rename a service. A new name is a new service.
 
 | Command | Behavior |
 |---|---|
-| `taildef import --tailnet NAME --out DIR` | Writes the current state as `tailnet.yaml` and `policy.hujson` in `DIR`, and creates `DIR` if it does not exist. Fails if either file exists. Fails without writing if it cannot read a section. `--sections` limits the sections that it imports, and the file then contains only those sections. If the API returns no value for a setting or a contact, the import leaves that key out and prints a note. |
+| `taildef import --tailnet NAME [-o DIR]` | Writes the current state as `tailnet.yaml` and `policy.hujson` in `DIR`, which defaults to the current directory, and creates `DIR` if it does not exist. `-o` is the shorthand for `--out`. Fails if either file exists. Fails without writing if it cannot read a section. `--sections` limits the sections that it imports, and the file then contains only those sections. If the API returns no value for a setting or a contact, the import leaves that key out and prints a note. |
 | `taildef validate [-f FILE]` | Checks the structure of the configuration file and the syntax of the policy file without a request to the API. It does not check whether the API accepts each value. `--remote` also validates the policy file through the API, and nothing else. |
 | `taildef plan [-f FILE]` | Prints the difference between the configuration file and the tailnet. Validates a changed policy file through the API. Changes nothing. |
 | `taildef apply [-f FILE]` | Prints the plan. If the plan has changes, asks for confirmation, applies the changes, and reads the tailnet again to verify them. Only the answer `yes` confirms. `--yes` skips the confirmation. |
