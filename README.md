@@ -45,7 +45,7 @@ Devices are the main reason for the rule about IDs. Devices join and leave a tai
 
 ## Install
 
-Install with Go 1.26 or later. taildef is tested on Linux and macOS. It is not tested on Windows.
+Install with Go 1.26 or later. The tests run on Linux. macOS and Windows are not tested.
 
 ```sh
 go install github.com/toqoz/taildef/cmd/taildef@latest
