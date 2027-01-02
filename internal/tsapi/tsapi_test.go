@@ -357,21 +357,27 @@ func TestReadDNSReadsKeysConcurrently(t *testing.T) {
 		SearchPaths: new([]string),
 		SplitDNS:    new(map[string][]string),
 	}
-	done := make(chan error, 1)
+	var readErr error
+	done := make(chan struct{})
 	go func() {
-		_, err := api.ReadDNS(context.Background(), want)
-		done <- err
+		_, readErr = api.ReadDNS(context.Background(), want)
+		close(done)
 	}()
 
 	select {
 	case <-allArrived:
-	case err := <-done:
-		t.Fatalf("ReadDNS finished before all keys were requested: %v", err)
+		<-done
+	case <-done:
+		select {
+		case <-allArrived:
+		default:
+			t.Fatalf("ReadDNS finished before all keys were requested: %v", readErr)
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the DNS keys were not read concurrently")
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 }
 

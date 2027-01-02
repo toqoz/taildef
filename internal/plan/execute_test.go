@@ -48,21 +48,27 @@ func TestReadReadsSectionsConcurrently(t *testing.T) {
 		Contacts: &tailnet.Contacts{},
 		Services: &map[string]tailnet.ServiceSpec{},
 	}
-	done := make(chan error, 1)
+	var readErr error
+	done := make(chan struct{})
 	go func() {
-		_, err := Read(context.Background(), api, cfg)
-		done <- err
+		_, readErr = Read(context.Background(), api, cfg)
+		close(done)
 	}()
 
 	select {
 	case <-allArrived:
-	case err := <-done:
-		t.Fatalf("Read finished before all sections were requested: %v", err)
+		<-done
+	case <-done:
+		select {
+		case <-allArrived:
+		default:
+			t.Fatalf("Read finished before all sections were requested: %v", readErr)
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the sections were not read concurrently")
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 }
 
