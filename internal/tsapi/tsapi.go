@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -246,33 +247,62 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 // credentials need access only to those.
 func (c *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, error) {
 	var d tailnet.DNS
+	var wg sync.WaitGroup
+	var magicDNSErr, nameserversErr, searchPathsErr, splitDNSErr error
+
 	if want.MagicDNS != nil {
-		v, err := c.magicDNS(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.magicDNS: %w", err)
-		}
-		d.MagicDNS = &v
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := c.magicDNS(ctx)
+			if err != nil {
+				magicDNSErr = fmt.Errorf("read dns.magicDNS: %w", err)
+				return
+			}
+			d.MagicDNS = &v
+		}()
 	}
 	if want.Nameservers != nil {
-		v, err := c.nameservers(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.nameservers: %w", err)
-		}
-		d.Nameservers = &v
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := c.nameservers(ctx)
+			if err != nil {
+				nameserversErr = fmt.Errorf("read dns.nameservers: %w", err)
+				return
+			}
+			d.Nameservers = &v
+		}()
 	}
 	if want.SearchPaths != nil {
-		v, err := c.searchPaths(ctx)
-		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.searchPaths: %w", err)
-		}
-		d.SearchPaths = &v
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := c.searchPaths(ctx)
+			if err != nil {
+				searchPathsErr = fmt.Errorf("read dns.searchPaths: %w", err)
+				return
+			}
+			d.SearchPaths = &v
+		}()
 	}
 	if want.SplitDNS != nil {
-		v, err := c.splitDNS(ctx)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := c.splitDNS(ctx)
+			if err != nil {
+				splitDNSErr = fmt.Errorf("read dns.splitDNS: %w", err)
+				return
+			}
+			d.SplitDNS = &v
+		}()
+	}
+	wg.Wait()
+	for _, err := range []error{magicDNSErr, nameserversErr, searchPathsErr, splitDNSErr} {
 		if err != nil {
-			return tailnet.DNS{}, fmt.Errorf("read dns.splitDNS: %w", err)
+			return tailnet.DNS{}, err
 		}
-		d.SplitDNS = &v
 	}
 	return d, nil
 }

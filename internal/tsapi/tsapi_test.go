@@ -314,3 +314,63 @@ func TestCancellingEndsTheWaitForARetry(t *testing.T) {
 		t.Errorf("the read ended after %v", d)
 	}
 }
+
+// ReadDNS asks for every managed DNS key at once instead of waiting for each
+// response before sending the next request.
+func TestReadDNSReadsKeysConcurrently(t *testing.T) {
+	const keys = 4
+	var arrived atomic.Int32
+	allArrived := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if arrived.Add(1) == keys {
+			close(allArrived)
+		}
+		select {
+		case <-allArrived:
+		case <-release:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v2/tailnet/example.com/dns/preferences":
+			w.Write([]byte(`{"magicDNS": true}`))
+		case "/api/v2/tailnet/example.com/dns/nameservers":
+			w.Write([]byte(`{"dns": ["1.1.1.1"]}`))
+		case "/api/v2/tailnet/example.com/dns/searchpaths":
+			w.Write([]byte(`{"searchPaths": ["corp.example.com"]}`))
+		case "/api/v2/tailnet/example.com/dns/split-dns":
+			w.Write([]byte(`{"corp.example.com": ["10.0.0.53"]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	api, err := tsapi.New(context.Background(), "example.com", tsapi.Options{BaseURL: server.URL, APIKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tailnet.DNS{
+		MagicDNS:    new(bool),
+		Nameservers: new([]string),
+		SearchPaths: new([]string),
+		SplitDNS:    new(map[string][]string),
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := api.ReadDNS(context.Background(), want)
+		done <- err
+	}()
+
+	select {
+	case <-allArrived:
+	case err := <-done:
+		t.Fatalf("ReadDNS finished before all keys were requested: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the DNS keys were not read concurrently")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
