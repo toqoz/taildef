@@ -17,6 +17,12 @@ import (
 // else, so that credentials only need access to those sections.
 func Read(ctx context.Context, api *tsapi.Client, cfg *config.Config) (State, error) {
 	var s State
+	if cfg.Policy == nil && cfg.Settings == nil && cfg.DNS == nil && cfg.Contacts == nil && cfg.Services == nil {
+		return s, nil
+	}
+	if err := api.Prepare(ctx); err != nil {
+		return State{}, fmt.Errorf("read state: %w", err)
+	}
 	var wg sync.WaitGroup
 	var policyErr, settingsErr, dnsErr, contactsErr, servicesErr error
 

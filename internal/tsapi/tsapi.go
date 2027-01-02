@@ -62,6 +62,7 @@ func New(ctx context.Context, name string, opts Options) (*Client, error) {
 	// every kind of credentials. An attempt carries the token of the first
 	// one; the waits are far shorter than the life of a token.
 	httpClient := &http.Client{Timeout: time.Minute, Transport: retryReads{http.DefaultTransport}}
+	var tokenSource oauth2.TokenSource
 
 	methods := 0
 	for _, set := range []bool{opts.APIKey != "", opts.OAuthClientSecret != "", opts.IDToken != ""} {
@@ -88,9 +89,11 @@ func New(ctx context.Context, name string, opts Options) (*Client, error) {
 			ClientSecret: opts.OAuthClientSecret,
 			TokenURL:     base.JoinPath("api", "v2", "oauth", "token").String(),
 		}
-		timeout := httpClient.Timeout
-		httpClient = credentials.Client(context.WithValue(ctx, oauth2.HTTPClient, httpClient))
-		httpClient.Timeout = timeout
+		tokenSource = credentials.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, httpClient))
+		httpClient = &http.Client{
+			Transport: &oauth2.Transport{Base: httpClient.Transport, Source: tokenSource},
+			Timeout:   httpClient.Timeout,
+		}
 	default:
 		// The exchange of the ID token uses the client above, and with it
 		// the timeout. It does not end early when ctx does.
@@ -100,14 +103,18 @@ func New(ctx context.Context, name string, opts Options) (*Client, error) {
 			IDTokenFunc: func() (string, error) { return token, nil },
 		}
 		httpClient = federation.HTTPClient(httpClient, base.String())
+		tokenSource = httpClient.Transport.(*oauth2.Transport).Source
 	}
-	return &Client{ts: &tsclient.Client{
-		Tailnet:   name,
-		UserAgent: "taildef",
-		BaseURL:   base,
-		HTTP:      httpClient,
-		APIKey:    opts.APIKey,
-	}}, nil
+	return &Client{
+		ts: &tsclient.Client{
+			Tailnet:   name,
+			UserAgent: "taildef",
+			BaseURL:   base,
+			HTTP:      httpClient,
+			APIKey:    opts.APIKey,
+		},
+		tokenSource: tokenSource,
+	}, nil
 }
 
 var defaultBaseURL = &url.URL{Scheme: "https", Host: "api.tailscale.com"}
@@ -117,6 +124,22 @@ type Client struct {
 	// ts is the client library's client. It also holds the base URL, the
 	// HTTP client and the API key that do() uses.
 	ts *tsclient.Client
+	// tokenSource is the OAuth token source, or nil with an API key.
+	tokenSource oauth2.TokenSource
+}
+
+// Prepare fetches the OAuth token before a caller fans out concurrent
+// requests. Without it, a token failure is retried once per request. A later
+// call can try again after a failure.
+func (c *Client) Prepare(ctx context.Context) error {
+	if c.tokenSource == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := c.tokenSource.Token()
+	return err
 }
 
 // Policy returns the policy file as stored, with the ETag of that version.
@@ -246,6 +269,12 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 // ReadDNS reads the DNS keys that are set in want, and no others, so that
 // credentials need access only to those.
 func (c *Client) ReadDNS(ctx context.Context, want tailnet.DNS) (tailnet.DNS, error) {
+	if want.MagicDNS == nil && want.Nameservers == nil && want.SearchPaths == nil && want.SplitDNS == nil {
+		return tailnet.DNS{}, nil
+	}
+	if err := c.Prepare(ctx); err != nil {
+		return tailnet.DNS{}, fmt.Errorf("read dns: %w", err)
+	}
 	var d tailnet.DNS
 	var wg sync.WaitGroup
 	var magicDNSErr, nameserversErr, searchPathsErr, splitDNSErr error

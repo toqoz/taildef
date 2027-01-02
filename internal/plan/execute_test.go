@@ -2,6 +2,8 @@ package plan
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -61,5 +63,65 @@ func TestReadReadsSectionsConcurrently(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// When the token exchange fails, Read asks once for the token instead of
+// once per section, and a later call tries the exchange again.
+func TestReadFetchesAFailedTokenOnce(t *testing.T) {
+	part := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	idToken := part(map[string]string{"alg": "none"}) + "." + part(map[string]any{"exp": time.Now().Add(time.Hour).Unix()}) + ".sig"
+
+	var exchanges, apiRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/oauth/token-exchange" {
+			exchanges.Add(1)
+			http.Error(w, `{"message":"invalid token"}`, http.StatusUnauthorized)
+			return
+		}
+		apiRequests.Add(1)
+		http.Error(w, `{"message":"unexpected request"}`, http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	api, err := tsapi.New(context.Background(), "example.com", tsapi.Options{
+		BaseURL:       server.URL,
+		OAuthClientID: "client-id",
+		IDToken:       idToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := "policy.hujson"
+	cfg := &config.Config{
+		Policy:   &policy,
+		Settings: &tailnet.Settings{},
+		DNS: &tailnet.DNS{
+			MagicDNS:    new(bool),
+			Nameservers: new([]string),
+			SearchPaths: new([]string),
+			SplitDNS:    new(map[string][]string),
+		},
+		Contacts: &tailnet.Contacts{},
+		Services: &map[string]tailnet.ServiceSpec{},
+	}
+	if _, err := Read(context.Background(), api, cfg); err == nil {
+		t.Fatal("the read succeeded")
+	}
+	if got := exchanges.Load(); got != 1 {
+		t.Errorf("token exchanges = %d, want 1", got)
+	}
+	if got := apiRequests.Load(); got != 0 {
+		t.Errorf("API requests = %d, want 0", got)
+	}
+
+	if _, err := Read(context.Background(), api, cfg); err == nil {
+		t.Fatal("the retry succeeded")
+	}
+	if got := exchanges.Load(); got != 2 {
+		t.Errorf("token exchanges after a later call = %d, want 2", got)
 	}
 }
