@@ -314,3 +314,122 @@ func TestCancellingEndsTheWaitForARetry(t *testing.T) {
 		t.Errorf("the read ended after %v", d)
 	}
 }
+
+// ReadDNS asks for every managed DNS key at once instead of waiting for each
+// response before sending the next request.
+func TestReadDNSReadsKeysConcurrently(t *testing.T) {
+	const keys = 4
+	var arrived atomic.Int32
+	allArrived := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if arrived.Add(1) == keys {
+			close(allArrived)
+		}
+		select {
+		case <-allArrived:
+		case <-release:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v2/tailnet/example.com/dns/preferences":
+			w.Write([]byte(`{"magicDNS": true}`))
+		case "/api/v2/tailnet/example.com/dns/nameservers":
+			w.Write([]byte(`{"dns": ["1.1.1.1"]}`))
+		case "/api/v2/tailnet/example.com/dns/searchpaths":
+			w.Write([]byte(`{"searchPaths": ["corp.example.com"]}`))
+		case "/api/v2/tailnet/example.com/dns/split-dns":
+			w.Write([]byte(`{"corp.example.com": ["10.0.0.53"]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	api, err := tsapi.New(context.Background(), "example.com", tsapi.Options{BaseURL: server.URL, APIKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tailnet.DNS{
+		MagicDNS:    new(bool),
+		Nameservers: new([]string),
+		SearchPaths: new([]string),
+		SplitDNS:    new(map[string][]string),
+	}
+	var readErr error
+	done := make(chan struct{})
+	go func() {
+		_, readErr = api.ReadDNS(context.Background(), want)
+		close(done)
+	}()
+
+	select {
+	case <-allArrived:
+		<-done
+	case <-done:
+		select {
+		case <-allArrived:
+		default:
+			t.Fatalf("ReadDNS finished before all keys were requested: %v", readErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the DNS keys were not read concurrently")
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+}
+
+// When the token exchange fails, ReadDNS asks once for the token instead of
+// once per DNS key, and a later call tries the exchange again.
+func TestReadDNSFetchesAFailedTokenOnce(t *testing.T) {
+	part := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	idToken := part(map[string]string{"alg": "none"}) + "." + part(map[string]any{"exp": time.Now().Add(time.Hour).Unix()}) + ".sig"
+
+	var exchanges, apiRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/oauth/token-exchange" {
+			exchanges.Add(1)
+			http.Error(w, `{"message":"invalid token"}`, http.StatusUnauthorized)
+			return
+		}
+		apiRequests.Add(1)
+		http.Error(w, `{"message":"unexpected request"}`, http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	api, err := tsapi.New(context.Background(), "example.com", tsapi.Options{
+		BaseURL:       server.URL,
+		OAuthClientID: "client-id",
+		IDToken:       idToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tailnet.DNS{
+		MagicDNS:    new(bool),
+		Nameservers: new([]string),
+		SearchPaths: new([]string),
+		SplitDNS:    new(map[string][]string),
+	}
+	if _, err := api.ReadDNS(context.Background(), want); err == nil {
+		t.Fatal("the read succeeded")
+	}
+	if got := exchanges.Load(); got != 1 {
+		t.Errorf("token exchanges = %d, want 1", got)
+	}
+	if got := apiRequests.Load(); got != 0 {
+		t.Errorf("API requests = %d, want 0", got)
+	}
+
+	if _, err := api.ReadDNS(context.Background(), want); err == nil {
+		t.Fatal("the retry succeeded")
+	}
+	if got := exchanges.Load(); got != 2 {
+		t.Errorf("token exchanges after a later call = %d, want 2", got)
+	}
+}

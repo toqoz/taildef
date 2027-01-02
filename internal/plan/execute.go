@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/toqoz/taildef/internal/config"
 	"github.com/toqoz/taildef/internal/tailnet"
@@ -16,40 +17,80 @@ import (
 // else, so that credentials only need access to those sections.
 func Read(ctx context.Context, api *tsapi.Client, cfg *config.Config) (State, error) {
 	var s State
+	if cfg.Policy == nil && cfg.Settings == nil && cfg.DNS == nil && cfg.Contacts == nil && cfg.Services == nil {
+		return s, nil
+	}
+	if err := api.Prepare(ctx); err != nil {
+		return State{}, fmt.Errorf("read state: %w", err)
+	}
+	var wg sync.WaitGroup
+	var policyErr, settingsErr, dnsErr, contactsErr, servicesErr error
+
 	if cfg.Policy != nil {
-		v, err := api.Policy(ctx)
-		if err != nil {
-			return State{}, fmt.Errorf("read policy: %w", err)
-		}
-		s.Policy = &v
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := api.Policy(ctx)
+			if err != nil {
+				policyErr = fmt.Errorf("read policy: %w", err)
+				return
+			}
+			s.Policy = &v
+		}()
 	}
 	if cfg.Settings != nil {
-		v, err := api.Settings(ctx)
-		if err != nil {
-			return State{}, fmt.Errorf("read settings: %w", err)
-		}
-		s.Settings = &v
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := api.Settings(ctx)
+			if err != nil {
+				settingsErr = fmt.Errorf("read settings: %w", err)
+				return
+			}
+			s.Settings = &v
+		}()
 	}
 	if cfg.DNS != nil {
-		v, err := api.ReadDNS(ctx, *cfg.DNS)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := api.ReadDNS(ctx, *cfg.DNS)
+			if err != nil {
+				dnsErr = err
+				return
+			}
+			s.DNS = &v
+		}()
+	}
+	if cfg.Contacts != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, pending, err := api.Contacts(ctx)
+			if err != nil {
+				contactsErr = fmt.Errorf("read contacts: %w", err)
+				return
+			}
+			s.Contacts, s.PendingContacts = &v, pending
+		}()
+	}
+	if cfg.Services != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := api.Services(ctx)
+			if err != nil {
+				servicesErr = fmt.Errorf("read services: %w", err)
+				return
+			}
+			s.Services = &v
+		}()
+	}
+	wg.Wait()
+	for _, err := range []error{policyErr, settingsErr, dnsErr, contactsErr, servicesErr} {
 		if err != nil {
 			return State{}, err
 		}
-		s.DNS = &v
-	}
-	if cfg.Contacts != nil {
-		v, pending, err := api.Contacts(ctx)
-		if err != nil {
-			return State{}, fmt.Errorf("read contacts: %w", err)
-		}
-		s.Contacts, s.PendingContacts = &v, pending
-	}
-	if cfg.Services != nil {
-		v, err := api.Services(ctx)
-		if err != nil {
-			return State{}, fmt.Errorf("read services: %w", err)
-		}
-		s.Services = &v
 	}
 	return s, nil
 }
